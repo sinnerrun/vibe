@@ -4,6 +4,8 @@ extends Node3D
 signal ammo_changed(current: int, max: int)
 signal reloading_changed(is_reloading: bool)
 signal shot_fired()
+signal crit_hit()
+signal combo_changed(combo: int)
 
 @export_group("Pistol Settings")
 @export var max_ammo: int = 12
@@ -13,16 +15,29 @@ signal shot_fired()
 @export var headshot_damage: float = 50.0
 
 @export_group("Spread Settings")
-@export var base_spread: float = 0.01
-@export var move_spread_mult: float = 0.04
-@export var air_spread_add: float = 0.05
-@export var fire_spread_add: float = 0.03
-@export var max_spread: float = 0.12
+@export var base_spread: float = 0.0
+@export var move_spread_mult: float = 0.006
+@export var air_spread_add: float = 0.025
+@export var fire_spread_add: float = 0.015
+@export var max_spread: float = 0.06
 @export var spread_decay_rate: float = 8.0
+@export var crouch_spread_mult: float = 0.5
+@export var crouch_recoil_mult: float = 0.5
+
+@export_group("Fire & Crit Combo")
+@export var fire_cooldown: float = 0.16
+@export var combo_timeout: float = 4.0
 
 var current_ammo: int = 12
 var is_reloading: bool = false
-var current_spread: float = 0.01
+var current_spread: float = 0.0
+var fire_timer: float = 0.0
+var crit_combo: int = 0
+var combo_timer: float = 0.0
+
+# Chained crit shots (one per trigger pull) refund ammo at these combo counts.
+# 15+ refunds 5 every 5 crits. A pull with no crit (body hit or miss) resets the chain.
+const COMBO_REFUNDS: Dictionary = {3: 1, 5: 3, 10: 4}
 
 # Visual offsets & sway
 var rest_position: Vector3 = Vector3(0.2, -0.22, -0.4)
@@ -169,10 +184,18 @@ func _unhandled_input(event: InputEvent) -> void:
 func _process(delta: float) -> void:
 	update_spread(delta)
 
+	fire_timer = maxf(0.0, fire_timer - delta)
+	if crit_combo > 0:
+		combo_timer -= delta
+		if combo_timer <= 0.0:
+			crit_combo = 0
+			combo_changed.emit(0)
+
 	# Only fire when the mouse is captured, so the click that captures it doesn't shoot
 	if Input.is_action_just_pressed("fire") and Input.mouse_mode == Input.MOUSE_MODE_CAPTURED:
 		if current_ammo > 0 and not is_reloading:
-			fire_shot()
+			if fire_timer <= 0.0:
+				fire_shot()
 		elif current_ammo == 0 and not is_reloading:
 			start_reload()
 
@@ -208,11 +231,16 @@ func update_spread(delta: float) -> void:
 		if not player_ref.is_on_floor():
 			target_spread += air_spread_add
 
+	if player_ref and player_ref.is_crouching:
+		target_spread *= crouch_spread_mult
+
 	if current_spread > target_spread:
 		current_spread = lerpf(current_spread, target_spread, 1.0 - exp(-spread_decay_rate * delta))
 	else:
 		current_spread = lerpf(current_spread, target_spread, 1.0 - exp(-15.0 * delta))
 	current_spread = clampf(current_spread, base_spread, max_spread)
+	if current_spread < 0.0008 and target_spread <= 0.0008:
+		current_spread = base_spread
 
 func get_spread() -> float:
 	return current_spread
@@ -221,16 +249,51 @@ func fire_shot() -> void:
 	current_ammo -= 1
 	ammo_changed.emit(current_ammo, max_ammo)
 	shot_fired.emit()
+	fire_timer = fire_cooldown
 
-	current_spread = minf(max_spread, current_spread + fire_spread_add)
-	kickback_offset = Vector3(0.01, 0.02, 0.06)
-	kickback_rot = Vector3(deg_to_rad(8.0), deg_to_rad(randf_range(-2.0, 2.0)), 0.0)
+	var cm: float = 1.0
+	if player_ref and player_ref.is_crouching:
+		cm = crouch_recoil_mult
+
+	kickback_offset = Vector3(0.01, 0.02, 0.06) * cm
+	kickback_rot = Vector3(deg_to_rad(8.0 * cm), deg_to_rad(randf_range(-2.0, 2.0) * cm), 0.0)
 
 	if player_ref:
-		player_ref.apply_recoil(deg_to_rad(1.2), deg_to_rad(randf_range(-0.3, 0.3)))
+		player_ref.apply_recoil(deg_to_rad(1.2) * cm, deg_to_rad(randf_range(-0.3, 0.3)) * cm)
 
 	trigger_muzzle_flash()
-	perform_hitscan()
+	# Ray first, bloom after: the first shot from a settled stance is dead-center.
+	var crit: bool = perform_hitscan()
+	current_spread = minf(max_spread, current_spread + fire_spread_add * cm)
+	update_combo(crit)
+
+func update_combo(crit: bool) -> void:
+	if not crit:
+		if crit_combo > 0:
+			crit_combo = 0
+			combo_changed.emit(0)
+		return
+	crit_combo += 1
+	combo_timer = combo_timeout
+	var refund: int = refund_for_combo(crit_combo)
+	if refund > 0:
+		current_ammo = mini(max_ammo, current_ammo + refund)
+		ammo_changed.emit(current_ammo, max_ammo)
+	crit_hit.emit()
+	combo_changed.emit(crit_combo)
+
+func refund_for_combo(combo: int) -> int:
+	if combo >= 15 and combo % 5 == 0:
+		return 5
+	return int(COMBO_REFUNDS.get(combo, 0))
+
+# Next combo count that pays out, as (combo_needed, bullets). Used by the HUD hint.
+func get_next_milestone(combo: int) -> Vector2i:
+	for n in range(combo + 1, combo + 6):
+		var r: int = refund_for_combo(n)
+		if r > 0:
+			return Vector2i(n, r)
+	return Vector2i(0, 0)
 
 func trigger_muzzle_flash() -> void:
 	if muzzle_flash_light == null or muzzle_flash_mesh == null:
@@ -244,9 +307,10 @@ func trigger_muzzle_flash() -> void:
 		muzzle_flash_mesh.visible = false
 	)
 
-func perform_hitscan() -> void:
+# Fires one ray from the camera. Returns true if it landed a crit (enemy_head layer).
+func perform_hitscan() -> bool:
 	if not camera_ref:
-		return
+		return false
 
 	var space_state: PhysicsDirectSpaceState3D = camera_ref.get_world_3d().direct_space_state
 	var from_pos: Vector3 = camera_ref.global_position
@@ -255,9 +319,8 @@ func perform_hitscan() -> void:
 	var cam_right: Vector3 = camera_ref.global_transform.basis.x
 	var cam_up: Vector3 = camera_ref.global_transform.basis.y
 
-	var spread_angle: float = current_spread
-	var rand_x: float = randf_range(-spread_angle, spread_angle)
-	var rand_y: float = randf_range(-spread_angle, spread_angle)
+	var rand_x: float = randf_range(-current_spread, current_spread)
+	var rand_y: float = randf_range(-current_spread, current_spread)
 
 	var ray_dir: Vector3 = (cam_forward + cam_right * rand_x + cam_up * rand_y).normalized()
 	var to_pos: Vector3 = from_pos + ray_dir * fire_range
@@ -271,25 +334,32 @@ func perform_hitscan() -> void:
 		query.exclude = [player_ref.get_rid()]
 
 	var hit_result: Dictionary = space_state.intersect_ray(query)
-	if not hit_result.is_empty():
-		var hit_pos: Vector3 = hit_result["position"] as Vector3
-		var hit_norm: Vector3 = hit_result["normal"] as Vector3
-		var collider: Object = hit_result["collider"] as Object
+	if hit_result.is_empty():
+		return false
 
-		spawn_hit_spark(hit_pos, hit_norm)
+	var hit_pos: Vector3 = hit_result["position"] as Vector3
+	var hit_norm: Vector3 = hit_result["normal"] as Vector3
+	var collider: Object = hit_result["collider"] as Object
+	spawn_hit_spark(hit_pos, hit_norm)
 
-		var is_headshot: bool = false
-		if collider is StaticBody3D:
-			var sb: StaticBody3D = collider as StaticBody3D
-			is_headshot = (sb.collision_layer & (1 << 3)) != 0 or sb.name == "Head"
+	# Crit = anything on the enemy_head layer (layer 4), regardless of node class.
+	var is_headshot: bool = false
+	if collider is CollisionObject3D:
+		is_headshot = ((collider as CollisionObject3D).collision_layer & (1 << 3)) != 0
 
-		var damage_amount: float = headshot_damage if is_headshot else body_damage
+	var dmg_mult: float = 1.0
+	if player_ref != null and player_ref.stats != null:
+		dmg_mult = player_ref.stats.damage_mult
+	var damage_amount: float = (headshot_damage if is_headshot else body_damage) * dmg_mult
 
-		if collider != null:
-			if collider.has_method("take_damage"):
-				collider.call("take_damage", damage_amount, is_headshot)
-			elif collider is Node and (collider as Node).get_parent() != null and (collider as Node).get_parent().has_method("take_damage"):
-				(collider as Node).get_parent().call("take_damage", damage_amount, is_headshot)
+	if collider is Node:
+		var target: Node = collider as Node
+		if not target.has_method("take_damage") and target.get_parent() != null:
+			target = target.get_parent()
+		if target.has_method("take_damage"):
+			target.call("take_damage", damage_amount, is_headshot)
+			return is_headshot
+	return false
 
 func spawn_hit_spark(hit_pos: Vector3, hit_norm: Vector3) -> void:
 	var main_scene: Node = get_tree().current_scene

@@ -12,6 +12,9 @@ var reload_label: Label
 var crouch_label: Label
 var dash_label: Label
 var dash_bar: ProgressBar
+var combo_label: Label
+var cross_color: Color = Color(0.2, 1.0, 0.8, 0.9)
+var crit_tween: Tween
 
 var pistol_ref: Pistol
 var base_gap: float = 6.0
@@ -31,7 +34,6 @@ func build_hud_ui() -> void:
 	crosshair_root.anchor_bottom = 0.5
 	add_child(crosshair_root)
 
-	var cross_color: Color = Color(0.2, 1.0, 0.8, 0.9)
 
 	crosshair_top = ColorRect.new()
 	crosshair_top.color = cross_color
@@ -134,6 +136,23 @@ func build_hud_ui() -> void:
 	dash_bar.show_percentage = false
 	add_child(dash_bar)
 
+	# Crit combo readout (above crosshair)
+	combo_label = Label.new()
+	combo_label.anchor_left = 0.5
+	combo_label.anchor_right = 0.5
+	combo_label.anchor_top = 0.40
+	combo_label.anchor_bottom = 0.40
+	combo_label.offset_left = -120.0
+	combo_label.offset_right = 120.0
+	combo_label.offset_top = -30.0
+	combo_label.offset_bottom = 30.0
+	combo_label.horizontal_alignment = HORIZONTAL_ALIGNMENT_CENTER
+	combo_label.vertical_alignment = VERTICAL_ALIGNMENT_CENTER
+	combo_label.add_theme_font_size_override("font_size", 24)
+	combo_label.modulate = Color(1.0, 0.82, 0.2)
+	combo_label.visible = false
+	add_child(combo_label)
+
 func bind_signals() -> void:
 	var player: Player = get_tree().get_first_node_in_group("player") as Player
 	if not player:
@@ -153,6 +172,8 @@ func bind_signals() -> void:
 			pistol_ref = pistol
 			pistol.ammo_changed.connect(_on_ammo_changed)
 			pistol.reloading_changed.connect(_on_reloading_changed)
+			pistol.crit_hit.connect(_on_crit_hit)
+			pistol.combo_changed.connect(_on_combo_changed)
 			_on_ammo_changed(pistol.current_ammo, pistol.max_ammo)
 			_on_reloading_changed(pistol.is_reloading)
 
@@ -185,3 +206,28 @@ func _on_dash_cooldown_changed(ratio: float) -> void:
 	else:
 		dash_label.text = "DASH: " + str(int(ratio * 100.0)) + "%"
 		dash_label.modulate = Color(1.0, 0.7, 0.2)
+
+func _on_crit_hit() -> void:
+	if crit_tween != null and crit_tween.is_valid():
+		crit_tween.kill()
+	crit_tween = create_tween()
+	crit_tween.tween_method(_set_cross_color, Color(1.0, 0.85, 0.2, 1.0), cross_color, 0.25)
+
+func _set_cross_color(c: Color) -> void:
+	crosshair_top.color = c
+	crosshair_bottom.color = c
+	crosshair_left.color = c
+	crosshair_right.color = c
+
+func _on_combo_changed(combo: int) -> void:
+	if combo < 2 or pistol_ref == null:
+		combo_label.visible = false
+		return
+	combo_label.visible = true
+	var nxt: Vector2i = pistol_ref.get_next_milestone(combo)
+	combo_label.text = "CRIT x%d" % combo
+	if nxt.x > 0:
+		combo_label.text += "\n+%d ammo at x%d" % [nxt.y, nxt.x]
+	combo_label.pivot_offset = combo_label.size * 0.5
+	combo_label.scale = Vector2(1.25, 1.25)
+	create_tween().tween_property(combo_label, "scale", Vector2.ONE, 0.15)

@@ -134,17 +134,14 @@ func create_csg_box(pos: Vector3, box_size: Vector3, mat: Material) -> void:
 	add_child(box)
 
 func setup_spawn_and_entities() -> void:
-	# Spawn 5 Target Dummies at varied distances and heights
-	spawn_dummy(Vector3(-6.0, 0.0, -8.0))   # Open field mid-range
-	spawn_dummy(Vector3(18.0, 2.0, -18.0)) # On elevated platform
-	spawn_dummy(Vector3(0.0, 0.0, -25.0))  # Visible through the crouch tunnel
-	spawn_dummy(Vector3(22.0, 0.0, -28.0)) # Long-range right
-	spawn_dummy(Vector3(-18.0, 0.0, -18.0))# Flank left
-
 	# Spawn Player
 	var player: Player = player_scene.instantiate() as Player
 	player.position = Vector3(0.0, 0.1, 14.0)
 	add_child(player)
+
+	# Horde director (replaces the old static target dummies)
+	var spawner: EnemySpawner = EnemySpawner.new()
+	add_child(spawner)
 
 func spawn_dummy(pos: Vector3) -> void:
 	var dummy: TargetDummy = dummy_scene.instantiate() as TargetDummy
