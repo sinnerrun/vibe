@@ -1,0 +1,10 @@
+# Godot 4+ auto-generated cache & exports
+.godot/
+*.translation
+export.cfg
+export_presets.cfg
+
+# OS / IDE junk
+.DS_Store
+Thumbs.db
+.vscode/
