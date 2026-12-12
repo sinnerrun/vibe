@@ -4,10 +4,13 @@ extends Node3D
 var player_scene: PackedScene = preload("res://scenes/Player.tscn")
 var dummy_scene: PackedScene = preload("res://scenes/TargetDummy.tscn")
 
+var nav_boxes: Array = []
+
 func _ready() -> void:
 	setup_world_environment()
 	setup_lighting()
 	setup_level_geometry()
+	bake_navigation()
 	setup_spawn_and_entities()
 	setup_hud()
 
@@ -113,7 +116,7 @@ func setup_level_geometry() -> void:
 	for i in range(1, 11):
 		var h: float = i * step_h
 		var pos_y: float = h * 0.5
-		var pos_z: float = -8.0 - (i - 1) * step_d
+		var pos_z: float = -8.25 - (i - 1) * step_d   # last step now touches the platform edge (z=-13)
 		create_csg_box(Vector3(18.0, pos_y, pos_z), Vector3(step_w, h, step_d), block_mat)
 
 	# Crouch Tunnel (Exact 1.3m clearance: floor y=0, roof bottom y=1.3)
@@ -122,6 +125,25 @@ func setup_level_geometry() -> void:
 	create_csg_box(Vector3(1.25, 1.5, -13.0), Vector3(0.5, 3.0, 10.0), tunnel_mat)
 	# Ceiling: thickness 0.4, center y = 1.3 + 0.2 = 1.5
 	create_csg_box(Vector3(0.0, 1.5, -13.0), Vector3(3.0, 0.4, 10.0), tunnel_mat)
+
+# Bakes a navmesh straight from the box list (more reliable than parsing CSG nodes).
+# Agent height 1.0 on purpose: enemies crouch-crawl, so the 1.3 m tunnel is walkable.
+func bake_navigation() -> void:
+	var nav_mesh: NavigationMesh = NavigationMesh.new()
+	nav_mesh.agent_radius = 0.5
+	nav_mesh.agent_height = 1.0
+	nav_mesh.agent_max_climb = 0.25
+	nav_mesh.agent_max_slope = 45.0
+	var source: NavigationMeshSourceGeometryData3D = NavigationMeshSourceGeometryData3D.new()
+	for entry: Array in nav_boxes:
+		var bm: BoxMesh = BoxMesh.new()
+		bm.size = entry[1] as Vector3
+		# add_faces (CPU triangles) instead of add_mesh, which would read meshes back from the GPU
+		source.add_faces(bm.get_faces(), Transform3D(Basis.IDENTITY, entry[0] as Vector3))
+	NavigationServer3D.bake_from_source_geometry_data(nav_mesh, source)
+	var region: NavigationRegion3D = NavigationRegion3D.new()
+	region.navigation_mesh = nav_mesh
+	add_child(region)
 
 func create_csg_box(pos: Vector3, box_size: Vector3, mat: Material) -> void:
 	var box: CSGBox3D = CSGBox3D.new()
@@ -132,6 +154,7 @@ func create_csg_box(pos: Vector3, box_size: Vector3, mat: Material) -> void:
 	box.collision_layer = 1 # layer 1: world
 	box.collision_mask = 0
 	add_child(box)
+	nav_boxes.append([pos, box_size])
 
 func setup_spawn_and_entities() -> void:
 	# Spawn Player
@@ -156,6 +179,9 @@ func setup_hud() -> void:
 
 	var stats_hud: StatsHUD = StatsHUD.new()
 	add_child(stats_hud)
+
+	var level_up: LevelUpUI = LevelUpUI.new()
+	add_child(level_up)
 
 	var game_over: GameOverUI = GameOverUI.new()
 	add_child(game_over)

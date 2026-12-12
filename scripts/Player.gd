@@ -64,6 +64,10 @@ var capsule_shape: CapsuleShape3D
 
 func _ready() -> void:
 	add_to_group("player")
+	# Camera is moved every rendered frame, so exclude it from physics interpolation
+	# (avoids the 'Interpolated Camera3D triggered from outside physics process' warning).
+	head.physics_interpolation_mode = Node.PHYSICS_INTERPOLATION_MODE_OFF
+	camera.physics_interpolation_mode = Node.PHYSICS_INTERPOLATION_MODE_OFF
 	stats = RunStats.new()
 	stats.name = "RunStats"
 	add_child(stats)
@@ -82,14 +86,14 @@ func _ready() -> void:
 	ceiling_check.hit_from_inside = true
 
 func _unhandled_input(event: InputEvent) -> void:
-	# TEMP debug keys (debug builds only): K = take 20 dmg, L = fake kill + essence
+	# TEMP debug keys (debug builds only): K = take 20 dmg, L = +10 XP
 	if OS.is_debug_build() and event is InputEventKey:
 		var key: InputEventKey = event as InputEventKey
 		if key.pressed and not key.echo:
 			if key.keycode == KEY_K:
 				take_damage(20.0)
 			elif key.keycode == KEY_L:
-				stats.register_kill()
+				stats.add_xp(10.0)
 
 	if event.is_action_pressed("toggle_mouse"):
 		if Input.mouse_mode == Input.MOUSE_MODE_CAPTURED:

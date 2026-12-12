@@ -130,7 +130,7 @@ func die() -> void:
 	is_dead = true
 	visible = false
 	# TEMP until SoulOrbs exist: reward the run directly
-	get_tree().call_group("run_stats", "register_kill", 2.0)
+	get_tree().call_group("run_stats", "on_enemy_killed", global_position)
 	body_collision.set_deferred("disabled", true)
 	head_collision.set_deferred("disabled", true)
 

@@ -77,6 +77,8 @@ func bind_references() -> void:
 		parent_node = parent_node.get_parent()
 	if parent_node is Player:
 		player_ref = parent_node as Player
+	if player_ref != null:
+		player_ref.dash_started.connect(_on_dash_started)
 	ammo_changed.emit(current_ammo, max_ammo)
 
 func build_procedural_gun() -> void:
@@ -249,7 +251,10 @@ func fire_shot() -> void:
 	current_ammo -= 1
 	ammo_changed.emit(current_ammo, max_ammo)
 	shot_fired.emit()
-	fire_timer = fire_cooldown
+	var rate: float = 1.0
+	if player_ref != null and player_ref.stats != null:
+		rate = player_ref.stats.fire_rate_mult
+	fire_timer = fire_cooldown / rate
 
 	var cm: float = 1.0
 	if player_ref and player_ref.is_crouching:
@@ -342,23 +347,27 @@ func perform_hitscan() -> bool:
 	var collider: Object = hit_result["collider"] as Object
 	spawn_hit_spark(hit_pos, hit_norm)
 
-	# Crit = anything on the enemy_head layer (layer 4), regardless of node class.
+	var target: Node = collider as Node
+	if target != null and not target.has_method("take_damage") and target.get_parent() != null:
+		target = target.get_parent()
+
+	# Crit = a collider on the enemy_head layer (layer 4) OR the enemy says the hit point
+	# is inside its head zone (EnemyBase.is_head_hit).
 	var is_headshot: bool = false
 	if collider is CollisionObject3D:
 		is_headshot = ((collider as CollisionObject3D).collision_layer & (1 << 3)) != 0
+	if not is_headshot and target != null and target.has_method("is_head_hit"):
+		is_headshot = bool(target.call("is_head_hit", hit_pos))
 
-	var dmg_mult: float = 1.0
+	var damage_amount: float = headshot_damage if is_headshot else body_damage
 	if player_ref != null and player_ref.stats != null:
-		dmg_mult = player_ref.stats.damage_mult
-	var damage_amount: float = (headshot_damage if is_headshot else body_damage) * dmg_mult
+		damage_amount *= player_ref.stats.damage_mult
+		if is_headshot and not player_ref.is_on_floor():
+			damage_amount *= 1.0 + player_ref.stats.airborne_crit_bonus
 
-	if collider is Node:
-		var target: Node = collider as Node
-		if not target.has_method("take_damage") and target.get_parent() != null:
-			target = target.get_parent()
-		if target.has_method("take_damage"):
-			target.call("take_damage", damage_amount, is_headshot)
-			return is_headshot
+	if target != null and target.has_method("take_damage"):
+		target.call("take_damage", damage_amount, is_headshot)
+		return is_headshot
 	return false
 
 func spawn_hit_spark(hit_pos: Vector3, hit_norm: Vector3) -> void:
@@ -430,3 +439,17 @@ func finish_reload() -> void:
 	is_reloading = false
 	reloading_changed.emit(false)
 	ammo_changed.emit(current_ammo, max_ammo)
+
+func _on_dash_started() -> void:
+	if player_ref != null and player_ref.stats != null and player_ref.stats.dash_reload:
+		refill_ammo()
+
+func refill_ammo() -> void:
+	if is_reloading:
+		return
+	current_ammo = max_ammo
+	ammo_changed.emit(current_ammo, max_ammo)
+
+# Briefly blocks firing (used after closing the level-up menu so the click can't shoot).
+func lock_fire(seconds: float) -> void:
+	fire_timer = maxf(fire_timer, seconds)

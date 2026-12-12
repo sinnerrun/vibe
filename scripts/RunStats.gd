@@ -8,10 +8,15 @@ signal hp_changed(current: float, max_value: float)
 signal damage_taken(amount: float)
 signal kills_changed(kills: int)
 signal essence_changed(essence: int)
+signal xp_changed(xp: float, needed: int)
+signal level_changed(level: int)
+signal levelup_pending
 signal died
 
 const BASE_MAX_HP: float = 100.0
 const IFRAME_TIME: float = 0.4
+const BASE_XP: float = 8.0
+const FIRST_RUN_ESSENCE_FLOOR: int = 40
 
 var max_hp: float = BASE_MAX_HP
 var current_hp: float = BASE_MAX_HP
@@ -22,6 +27,14 @@ var dash_cooldown_mult: float = 1.0
 var greed_mult: float = 1.0
 var pickup_radius: float = 4.5
 var xp_gain_mult: float = 1.0
+var fire_rate_mult: float = 1.0
+var vampiric_heal: float = 0.0
+var airborne_crit_bonus: float = 0.0
+var dash_reload: bool = false
+
+var xp: float = 0.0
+var pending_levelups: int = 0
+var upgrade_ranks: Dictionary = {}
 
 var level: int = 1
 var kills: int = 0
@@ -74,17 +87,64 @@ func add_essence(base_amount: float) -> void:
 	essence_earned = int(_essence_acc)
 	essence_changed.emit(essence_earned)
 
-# TEMPORARY reward until SoulOrbs exist (milestone 3): TargetDummy calls this on death.
-func register_kill(essence_reward: float = 2.0) -> void:
+func register_kill() -> void:
 	if is_dead:
 		return
 	kills += 1
 	kills_changed.emit(kills)
-	add_essence(essence_reward)
+
+# Called (via group) by EnemyBase.die(). Vampiric CQC heals on kills within 6 m.
+func on_enemy_killed(pos: Vector3) -> void:
+	register_kill()
+	if vampiric_heal > 0.0:
+		var player: Node3D = get_parent() as Node3D
+		if player != null and player.global_position.distance_to(pos) <= 6.0:
+			heal(vampiric_heal)
+
+# SoulOrb pickup: XP toward the next level + run essence (greed-scaled).
+func collect_orb(value: float) -> void:
+	if is_dead:
+		return
+	add_xp(value)
+	add_essence(value)
+
+func xp_needed() -> int:
+	return roundi(BASE_XP * pow(1.25, float(level)))
+
+func add_xp(amount: float) -> void:
+	if is_dead:
+		return
+	xp += amount * xp_gain_mult
+	var leveled: bool = false
+	while xp >= float(xp_needed()):
+		xp -= float(xp_needed())
+		level += 1
+		pending_levelups += 1
+		leveled = true
+	xp_changed.emit(xp, xp_needed())
+	if leveled:
+		level_changed.emit(level)
+		levelup_pending.emit()
+
+func get_upgrade_rank(id: String) -> int:
+	return int(upgrade_ranks.get(id, 0))
+
+func take_upgrade(id: String) -> void:
+	upgrade_ranks[id] = get_upgrade_rank(id) + 1
+	UpgradePool.apply(id, self)
+
+# Used by cursed cards: changes max HP and keeps current HP inside it.
+func set_max_hp(new_max: float) -> void:
+	max_hp = maxf(1.0, new_max)
+	current_hp = minf(current_hp, max_hp)
+	hp_changed.emit(current_hp, max_hp)
 
 func _die() -> void:
 	if is_dead:
 		return
 	is_dead = true
-	SaveManager.add_essence(essence_earned)
+	# First-ever run guarantees enough essence for an immediate unlock.
+	if SaveManager.is_first_run():
+		essence_earned = maxi(essence_earned, FIRST_RUN_ESSENCE_FLOOR)
+	SaveManager.finish_run(essence_earned)
 	died.emit()

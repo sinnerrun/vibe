@@ -17,6 +17,8 @@ var hp_label: Label
 var timer_label: Label
 var kills_label: Label
 var essence_label: Label
+var xp_bar: ProgressBar
+var level_label: Label
 var vignette_mat: ShaderMaterial
 var flash_tween: Tween
 
@@ -97,6 +99,36 @@ func build_ui() -> void:
 	essence_label.offset_top = 42.0
 	essence_label.horizontal_alignment = HORIZONTAL_ALIGNMENT_RIGHT
 
+	# XP bar + level (just above the HP bar)
+	xp_bar = ProgressBar.new()
+	xp_bar.anchor_left = 0.5
+	xp_bar.anchor_right = 0.5
+	xp_bar.anchor_top = 1.0
+	xp_bar.anchor_bottom = 1.0
+	xp_bar.offset_left = -170.0
+	xp_bar.offset_right = 170.0
+	xp_bar.offset_top = -64.0
+	xp_bar.offset_bottom = -56.0
+	xp_bar.show_percentage = false
+	var xp_fill: StyleBoxFlat = StyleBoxFlat.new()
+	xp_fill.bg_color = Color(0.3, 0.9, 1.0)
+	var xp_back: StyleBoxFlat = StyleBoxFlat.new()
+	xp_back.bg_color = Color(0.05, 0.08, 0.1, 0.8)
+	xp_bar.add_theme_stylebox_override("fill", xp_fill)
+	xp_bar.add_theme_stylebox_override("background", xp_back)
+	add_child(xp_bar)
+
+	level_label = make_label("LV 1", 18, Color(0.4, 0.95, 1.0))
+	level_label.anchor_left = 0.5
+	level_label.anchor_right = 0.5
+	level_label.anchor_top = 1.0
+	level_label.anchor_bottom = 1.0
+	level_label.offset_left = -60.0
+	level_label.offset_right = 60.0
+	level_label.offset_top = -92.0
+	level_label.offset_bottom = -66.0
+	level_label.horizontal_alignment = HORIZONTAL_ALIGNMENT_CENTER
+
 func bind_stats() -> void:
 	stats = get_tree().get_first_node_in_group("run_stats") as RunStats
 	if stats == null:
@@ -106,6 +138,10 @@ func bind_stats() -> void:
 	stats.damage_taken.connect(_on_damage_taken)
 	stats.kills_changed.connect(_on_kills_changed)
 	stats.essence_changed.connect(_on_essence_changed)
+	stats.xp_changed.connect(_on_xp_changed)
+	stats.level_changed.connect(_on_level_changed)
+	_on_xp_changed(stats.xp, stats.xp_needed())
+	_on_level_changed(stats.level)
 	_on_hp_changed(stats.current_hp, stats.max_hp)
 
 func _process(_delta: float) -> void:
@@ -133,3 +169,10 @@ func _on_kills_changed(kills: int) -> void:
 
 func _on_essence_changed(essence: int) -> void:
 	essence_label.text = "ESSENCE %d" % essence
+
+func _on_xp_changed(xp: float, needed: int) -> void:
+	xp_bar.max_value = float(needed)
+	xp_bar.value = xp
+
+func _on_level_changed(level: int) -> void:
+	level_label.text = "LV %d" % level
