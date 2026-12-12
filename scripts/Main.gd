@@ -156,3 +156,9 @@ func setup_hud() -> void:
 	var hud: HUD = HUD.new()
 	hud.set_script(hud_script)
 	add_child(hud)
+
+	var stats_hud: StatsHUD = StatsHUD.new()
+	add_child(stats_hud)
+
+	var game_over: GameOverUI = GameOverUI.new()
+	add_child(game_over)

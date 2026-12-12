@@ -3,6 +3,7 @@ extends CharacterBody3D
 
 signal crouch_changed(is_crouching: bool)
 signal dash_cooldown_changed(ratio: float)
+signal dash_started
 
 @export_group("Movement")
 @export var walk_speed: float = 6.0
@@ -55,12 +56,17 @@ var dash_cooldown_timer: float = 0.0
 var dash_dir: Vector3 = Vector3.ZERO
 var dash_ready: bool = true
 var dash_cooldown_ratio: float = 1.0
+var dash_cooldown_eff: float = 1.2
+var stats: RunStats
 var bob_timer: float = 0.0
 var spawn_position: Vector3 = Vector3.ZERO
 var capsule_shape: CapsuleShape3D
 
 func _ready() -> void:
 	add_to_group("player")
+	stats = RunStats.new()
+	stats.name = "RunStats"
+	add_child(stats)
 	gravity = ProjectSettings.get_setting("physics/3d/default_gravity", 9.8) as float
 	spawn_position = global_position
 	Input.mouse_mode = Input.MOUSE_MODE_CAPTURED
@@ -76,6 +82,15 @@ func _ready() -> void:
 	ceiling_check.hit_from_inside = true
 
 func _unhandled_input(event: InputEvent) -> void:
+	# TEMP debug keys (debug builds only): K = take 20 dmg, L = fake kill + essence
+	if OS.is_debug_build() and event is InputEventKey:
+		var key: InputEventKey = event as InputEventKey
+		if key.pressed and not key.echo:
+			if key.keycode == KEY_K:
+				take_damage(20.0)
+			elif key.keycode == KEY_L:
+				stats.register_kill()
+
 	if event.is_action_pressed("toggle_mouse"):
 		if Input.mouse_mode == Input.MOUSE_MODE_CAPTURED:
 			Input.mouse_mode = Input.MOUSE_MODE_VISIBLE
@@ -86,6 +101,7 @@ func _unhandled_input(event: InputEvent) -> void:
 		var motion: InputEventMouseMotion = event as InputEventMouseMotion
 		rotate_y(-motion.relative.x * mouse_sensitivity)
 		mouse_pitch -= motion.relative.y * mouse_sensitivity
+		mouse_pitch = clampf(mouse_pitch, deg_to_rad(-89.0), deg_to_rad(89.0))
 
 func _physics_process(delta: float) -> void:
 	var input_vec: Vector2 = Input.get_vector("move_left", "move_right", "move_forward", "move_back")
@@ -101,11 +117,11 @@ func _physics_process(delta: float) -> void:
 		if Input.is_action_just_pressed("jump") and is_on_floor():
 			velocity.y = jump_velocity
 
-		var target_speed: float = crouch_speed if is_crouching else walk_speed
+		var target_speed: float = (crouch_speed if is_crouching else walk_speed) * stats.move_speed_mult
 
 		var yaw_basis: Basis = global_transform.basis
-		var fwd: Vector3 = -basis.z
-		var right: Vector3 = basis.x
+		var fwd: Vector3 = -yaw_basis.z
+		var right: Vector3 = yaw_basis.x
 		fwd.y = 0.0
 		right.y = 0.0
 		fwd = fwd.normalized()
@@ -164,7 +180,7 @@ func update_crouch(delta: float) -> void:
 func update_dash(delta: float, input_vec: Vector2) -> void:
 	if dash_cooldown_timer > 0.0:
 		dash_cooldown_timer = maxf(0.0, dash_cooldown_timer - delta)
-		dash_cooldown_ratio = 1.0 - (dash_cooldown_timer / dash_cooldown)
+		dash_cooldown_ratio = 1.0 - (dash_cooldown_timer / dash_cooldown_eff)
 		dash_ready = (dash_cooldown_timer <= 0.0)
 		dash_cooldown_changed.emit(dash_cooldown_ratio)
 
@@ -179,14 +195,16 @@ func update_dash(delta: float, input_vec: Vector2) -> void:
 
 	elif dash_ready and Input.is_action_just_pressed("dash"):
 		dash_timer = dash_duration
-		dash_cooldown_timer = dash_cooldown
+		dash_cooldown_eff = dash_cooldown * stats.dash_cooldown_mult
+		dash_cooldown_timer = dash_cooldown_eff
+		dash_started.emit()
 		dash_ready = false
 		dash_cooldown_ratio = 0.0
 		dash_cooldown_changed.emit(dash_cooldown_ratio)
 
-		var yaw_basis: Basis = head.global_transform.basis
-		var fwd: Vector3 = -basis.z
-		var right: Vector3 = basis.x
+		var yaw_basis: Basis = global_transform.basis
+		var fwd: Vector3 = -yaw_basis.z
+		var right: Vector3 = yaw_basis.x
 		fwd.y = 0.0
 		right.y = 0.0
 		fwd = fwd.normalized()
@@ -221,7 +239,10 @@ func update_camera(delta: float, input_vec: Vector2) -> void:
 		camera.position.y = lerp(camera.position.y, 0.0, 1.0 - exp(-15.0 * delta))
 		camera.position.x = lerp(camera.position.x, 0.0, 1.0 - exp(-15.0 * delta))
 
-		mouse_pitch = clampf(mouse_pitch, deg_to_rad(-89.0), deg_to_rad(89.0))
+
+# Called by enemies and projectiles. RunStats handles i-frames, armor and death.
+func take_damage(amount: float) -> void:
+	stats.take_damage(amount)
 
 func apply_recoil(pitch_amount_rad: float, yaw_amount_rad: float) -> void:
 	recoil_pitch += pitch_amount_rad

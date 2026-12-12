@@ -129,6 +129,8 @@ func play_hit_flash() -> void:
 func die() -> void:
 	is_dead = true
 	visible = false
+	# TEMP until SoulOrbs exist: reward the run directly
+	get_tree().call_group("run_stats", "register_kill", 2.0)
 	body_collision.set_deferred("disabled", true)
 	head_collision.set_deferred("disabled", true)
 
