@@ -57,6 +57,8 @@ var dash_dir: Vector3 = Vector3.ZERO
 var dash_ready: bool = true
 var dash_cooldown_ratio: float = 1.0
 var dash_cooldown_eff: float = 1.2
+var air_dash_used: bool = false
+var air_jump_available: bool = false
 var stats: RunStats
 var bob_timer: float = 0.0
 var spawn_position: Vector3 = Vector3.ZERO
@@ -86,12 +88,14 @@ func _ready() -> void:
 	ceiling_check.hit_from_inside = true
 
 func _unhandled_input(event: InputEvent) -> void:
-	# TEMP debug keys (debug builds only): K = take 20 dmg, L = +10 XP
+	# TEMP debug keys (debug builds only): K = take 20 dmg, L = +10 XP, G = +200 banked essence
 	if OS.is_debug_build() and event is InputEventKey:
 		var key: InputEventKey = event as InputEventKey
 		if key.pressed and not key.echo:
 			if key.keycode == KEY_K:
 				take_damage(20.0)
+			elif key.keycode == KEY_G:
+				SaveManager.add_essence(200)
 			elif key.keycode == KEY_L:
 				stats.add_xp(10.0)
 
@@ -118,8 +122,15 @@ func _physics_process(delta: float) -> void:
 			velocity.y -= gravity * delta
 
 		# Jumping while crouched is allowed
-		if Input.is_action_just_pressed("jump") and is_on_floor():
-			velocity.y = jump_velocity
+		if is_on_floor():
+			air_jump_available = SaveManager.has_ability("double_jump")
+			air_dash_used = false
+		if Input.is_action_just_pressed("jump"):
+			if is_on_floor():
+				velocity.y = jump_velocity
+			elif air_jump_available:
+				air_jump_available = false   # Double Jump: one extra jump per airtime
+				velocity.y = jump_velocity
 
 		var target_speed: float = (crouch_speed if is_crouching else walk_speed) * stats.move_speed_mult
 
@@ -181,6 +192,14 @@ func update_crouch(delta: float) -> void:
 	collision_shape.position.y = lerp(collision_shape.position.y, target_sy, lerp_weight)
 	head.position.y = lerp(head.position.y, target_hy, lerp_weight)
 
+# Dash needs the Ground Dash unlock. Airborne dashes also need Air Dash (one per airtime).
+func can_dash() -> bool:
+	if not SaveManager.has_ability("dash"):
+		return false
+	if is_on_floor():
+		return true
+	return SaveManager.has_ability("air_dash") and not air_dash_used
+
 func update_dash(delta: float, input_vec: Vector2) -> void:
 	if dash_cooldown_timer > 0.0:
 		dash_cooldown_timer = maxf(0.0, dash_cooldown_timer - delta)
@@ -197,7 +216,9 @@ func update_dash(delta: float, input_vec: Vector2) -> void:
 			velocity.x = dash_dir.x * dash_speed * dash_carryover
 			velocity.z = dash_dir.z * dash_speed * dash_carryover
 
-	elif dash_ready and Input.is_action_just_pressed("dash"):
+	elif dash_ready and Input.is_action_just_pressed("dash") and can_dash():
+		if not is_on_floor():
+			air_dash_used = true
 		dash_timer = dash_duration
 		dash_cooldown_eff = dash_cooldown * stats.dash_cooldown_mult
 		dash_cooldown_timer = dash_cooldown_eff

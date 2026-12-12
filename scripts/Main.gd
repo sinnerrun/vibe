@@ -109,15 +109,14 @@ func setup_level_geometry() -> void:
 	# Elevated Platform (top at y = 2.0)
 	create_csg_box(Vector3(18.0, 1.0, -18.0), Vector3(10.0, 2.0, 10.0), block_mat)
 
-	# Staircase (steps <= 0.3m height, here 0.2m per step, 10 steps to 2.0m height)
-	var step_w: float = 3.0
-	var step_d: float = 0.5
-	var step_h: float = 0.2
-	for i in range(1, 11):
-		var h: float = i * step_h
-		var pos_y: float = h * 0.5
-		var pos_z: float = -8.25 - (i - 1) * step_d   # last step now touches the platform edge (z=-13)
-		create_csg_box(Vector3(18.0, pos_y, pos_z), Vector3(step_w, h, step_d), block_mat)
+	# Ramp up to the platform (replaces the old staircase: 0.2 m steps are taller than a
+	# capsule can step over, so players and enemies got stuck at the first step).
+	# Slope rises 2.0 m over 5.0 m (~21.8 deg, well under the 45 deg floor limit).
+	var ramp_angle: float = atan2(2.0, 5.0)
+	var ramp_len: float = sqrt(2.0 * 2.0 + 5.0 * 5.0)
+	var ramp_normal: Vector3 = Vector3(0.0, cos(ramp_angle), sin(ramp_angle))
+	var ramp_center: Vector3 = Vector3(18.0, 1.0, -10.5) - ramp_normal * 0.2
+	create_csg_box(ramp_center, Vector3(3.0, 0.4, ramp_len), block_mat, Vector3(rad_to_deg(ramp_angle), 0.0, 0.0))
 
 	# Crouch Tunnel (Exact 1.3m clearance: floor y=0, roof bottom y=1.3)
 	# Walls
@@ -139,22 +138,23 @@ func bake_navigation() -> void:
 		var bm: BoxMesh = BoxMesh.new()
 		bm.size = entry[1] as Vector3
 		# add_faces (CPU triangles) instead of add_mesh, which would read meshes back from the GPU
-		source.add_faces(bm.get_faces(), Transform3D(Basis.IDENTITY, entry[0] as Vector3))
+		source.add_faces(bm.get_faces(), Transform3D(entry[2] as Basis, entry[0] as Vector3))
 	NavigationServer3D.bake_from_source_geometry_data(nav_mesh, source)
 	var region: NavigationRegion3D = NavigationRegion3D.new()
 	region.navigation_mesh = nav_mesh
 	add_child(region)
 
-func create_csg_box(pos: Vector3, box_size: Vector3, mat: Material) -> void:
+func create_csg_box(pos: Vector3, box_size: Vector3, mat: Material, rot_deg: Vector3 = Vector3.ZERO) -> void:
 	var box: CSGBox3D = CSGBox3D.new()
 	box.position = pos
+	box.rotation_degrees = rot_deg
 	box.size = box_size
 	box.material = mat
 	box.use_collision = true
 	box.collision_layer = 1 # layer 1: world
 	box.collision_mask = 0
 	add_child(box)
-	nav_boxes.append([pos, box_size])
+	nav_boxes.append([pos, box_size, Basis.from_euler(rot_deg * PI / 180.0)])
 
 func setup_spawn_and_entities() -> void:
 	# Spawn Player

@@ -1,13 +1,14 @@
 class_name GameOverUI
 extends CanvasLayer
-# Death screen: run summary + meta shop + restart. process_mode is WHEN_PAUSED so the
-# buttons keep working while the tree is paused.
+# Death screen: run summary + meta shop (abilities on the left, stat upgrades on the right)
+# + restart. process_mode is WHEN_PAUSED so the buttons keep working while paused.
 
 var stats: RunStats
 var root: Control
 var summary_label: Label
 var bank_label: Label
-var rows: Dictionary = {}
+var ability_rows: Dictionary = {}
+var upgrade_rows: Dictionary = {}
 
 func _ready() -> void:
 	layer = 20
@@ -28,6 +29,27 @@ func make_label(text: String, size: int, color: Color) -> Label:
 	l.modulate = color
 	return l
 
+# One shop row: description label on the left, buy button on the right.
+func make_row(parent: Control, callback: Callable) -> Dictionary:
+	var row: HBoxContainer = HBoxContainer.new()
+	var label: Label = make_label("", 16, Color(1, 1, 1))
+	label.size_flags_horizontal = Control.SIZE_EXPAND_FILL
+	var button: Button = Button.new()
+	button.custom_minimum_size = Vector2(120.0, 0.0)
+	button.pressed.connect(callback)
+	row.add_child(label)
+	row.add_child(button)
+	parent.add_child(row)
+	return {"label": label, "button": button}
+
+func make_column(parent: Control, header: String, color: Color) -> VBoxContainer:
+	var col: VBoxContainer = VBoxContainer.new()
+	col.custom_minimum_size = Vector2(470.0, 0.0)
+	col.add_theme_constant_override("separation", 8)
+	col.add_child(make_label(header, 22, color))
+	parent.add_child(col)
+	return col
+
 func build_ui() -> void:
 	root = Control.new()
 	root.set_anchors_preset(Control.PRESET_FULL_RECT)
@@ -35,7 +57,7 @@ func build_ui() -> void:
 
 	var dim: ColorRect = ColorRect.new()
 	dim.set_anchors_preset(Control.PRESET_FULL_RECT)
-	dim.color = Color(0.02, 0.0, 0.03, 0.82)
+	dim.color = Color(0.02, 0.0, 0.03, 0.84)
 	root.add_child(dim)
 
 	var center: CenterContainer = CenterContainer.new()
@@ -43,47 +65,46 @@ func build_ui() -> void:
 	root.add_child(center)
 
 	var panel: PanelContainer = PanelContainer.new()
-	panel.custom_minimum_size = Vector2(620.0, 0.0)
 	center.add_child(panel)
 
 	var margin: MarginContainer = MarginContainer.new()
 	for side: String in ["margin_left", "margin_right", "margin_top", "margin_bottom"]:
-		margin.add_theme_constant_override(side, 22)
+		margin.add_theme_constant_override(side, 20)
 	panel.add_child(margin)
 
 	var box: VBoxContainer = VBoxContainer.new()
-	box.add_theme_constant_override("separation", 10)
+	box.add_theme_constant_override("separation", 8)
 	margin.add_child(box)
 
-	var title: Label = make_label("YOU DIED", 44, Color(0.95, 0.2, 0.25))
+	var title: Label = make_label("YOU DIED", 40, Color(0.95, 0.2, 0.25))
 	title.horizontal_alignment = HORIZONTAL_ALIGNMENT_CENTER
 	box.add_child(title)
 
-	summary_label = make_label("", 20, Color(1, 1, 1))
+	summary_label = make_label("", 18, Color(1, 1, 1))
 	summary_label.horizontal_alignment = HORIZONTAL_ALIGNMENT_CENTER
 	box.add_child(summary_label)
 
 	box.add_child(HSeparator.new())
-	bank_label = make_label("", 24, Color(0.4, 0.95, 1.0))
+	bank_label = make_label("", 22, Color(0.4, 0.95, 1.0))
 	bank_label.horizontal_alignment = HORIZONTAL_ALIGNMENT_CENTER
 	box.add_child(bank_label)
 
+	var columns: HBoxContainer = HBoxContainer.new()
+	columns.add_theme_constant_override("separation", 30)
+	box.add_child(columns)
+
+	var left: VBoxContainer = make_column(columns, "ABILITIES", Color(1.0, 0.85, 0.3))
+	for id: String in SaveManager.ABILITY_IDS:
+		ability_rows[id] = make_row(left, _on_ability_pressed.bind(id))
+
+	var right: VBoxContainer = make_column(columns, "UPGRADES", Color(0.6, 0.9, 1.0))
 	for id: String in SaveManager.UPGRADE_IDS:
-		var row: HBoxContainer = HBoxContainer.new()
-		var label: Label = make_label("", 18, Color(1, 1, 1))
-		label.size_flags_horizontal = Control.SIZE_EXPAND_FILL
-		var button: Button = Button.new()
-		button.custom_minimum_size = Vector2(130.0, 0.0)
-		button.pressed.connect(_on_buy_pressed.bind(id))
-		row.add_child(label)
-		row.add_child(button)
-		box.add_child(row)
-		rows[id] = {"label": label, "button": button}
+		upgrade_rows[id] = make_row(right, _on_upgrade_pressed.bind(id))
 
 	box.add_child(HSeparator.new())
 	var restart: Button = Button.new()
 	restart.text = "START NEW RUN"
-	restart.custom_minimum_size = Vector2(0.0, 48.0)
+	restart.custom_minimum_size = Vector2(0.0, 46.0)
 	restart.add_theme_font_size_override("font_size", 22)
 	restart.pressed.connect(_on_restart_pressed)
 	box.add_child(restart)
@@ -92,29 +113,59 @@ func _on_died() -> void:
 	get_tree().paused = true
 	Input.mouse_mode = Input.MOUSE_MODE_VISIBLE
 	var total: int = int(stats.run_time)
-	summary_label.text = "Time Survived  %02d:%02d\nKills  %d     Level  %d     Essence Earned  +%d" % [
+	summary_label.text = "Time Survived  %02d:%02d      Kills  %d      Level  %d      Essence Earned  +%d" % [
 		floori(total / 60.0), total % 60, stats.kills, stats.level, stats.essence_earned]
 	root.visible = true
 	refresh_shop()
 
 func refresh_shop() -> void:
 	bank_label.text = "Soul Essence: %d" % SaveManager.soul_essence
+	for id: String in SaveManager.ABILITY_IDS:
+		refresh_ability_row(id)
 	for id: String in SaveManager.UPGRADE_IDS:
-		var row: Dictionary = rows[id]
-		var label: Label = row["label"] as Label
-		var button: Button = row["button"] as Button
-		label.text = "%s  [%d/%d]   %s" % [
-			SaveManager.UPGRADE_NAMES[id], SaveManager.get_rank(id),
-			int(SaveManager.MAX_RANKS[id]), SaveManager.UPGRADE_DESCS[id]]
-		if SaveManager.is_maxed(id):
-			button.text = "MAXED"
-			button.disabled = true
-		else:
-			var cost: int = SaveManager.cost_for(id)
-			button.text = "Buy (%d)" % cost
-			button.disabled = SaveManager.soul_essence < cost
+		refresh_upgrade_row(id)
 
-func _on_buy_pressed(id: String) -> void:
+func refresh_ability_row(id: String) -> void:
+	var row: Dictionary = ability_rows[id]
+	var label: Label = row["label"] as Label
+	var button: Button = row["button"] as Button
+	var desc: String = SaveManager.ability_desc(id)
+	var req: String = SaveManager.ability_requirement(id)
+	label.text = "%s\n%s" % [SaveManager.ability_name(id), desc]
+	if SaveManager.has_ability(id):
+		button.text = "OWNED"
+		button.disabled = true
+	elif not SaveManager.ability_available(id):
+		button.text = "COMING SOON"
+		button.disabled = true
+	elif req != "" and not SaveManager.has_ability(req):
+		label.text += "  (needs %s)" % SaveManager.ability_name(req)
+		button.text = "LOCKED"
+		button.disabled = true
+	else:
+		button.text = "Buy (%d)" % SaveManager.ability_cost(id)
+		button.disabled = not SaveManager.can_buy_ability(id)
+
+func refresh_upgrade_row(id: String) -> void:
+	var row: Dictionary = upgrade_rows[id]
+	var label: Label = row["label"] as Label
+	var button: Button = row["button"] as Button
+	label.text = "%s  [%d/%d]\n%s" % [
+		SaveManager.UPGRADE_NAMES[id], SaveManager.get_rank(id),
+		int(SaveManager.MAX_RANKS[id]), SaveManager.UPGRADE_DESCS[id]]
+	if SaveManager.is_maxed(id):
+		button.text = "MAXED"
+		button.disabled = true
+	else:
+		var cost: int = SaveManager.cost_for(id)
+		button.text = "Buy (%d)" % cost
+		button.disabled = SaveManager.soul_essence < cost
+
+func _on_ability_pressed(id: String) -> void:
+	SaveManager.buy_ability(id)
+	refresh_shop()
+
+func _on_upgrade_pressed(id: String) -> void:
 	SaveManager.try_buy(id)
 	refresh_shop()
 

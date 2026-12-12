@@ -154,6 +154,9 @@ func build_hud_ui() -> void:
 	add_child(combo_label)
 
 func bind_signals() -> void:
+	var dash_known: bool = SaveManager.has_ability("dash")
+	dash_label.visible = dash_known
+	dash_bar.visible = dash_known
 	var player: Player = get_tree().get_first_node_in_group("player") as Player
 	if not player:
 		player = get_parent().find_child("Player", true, false) as Player
