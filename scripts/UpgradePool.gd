@@ -9,6 +9,10 @@ const CARDS: Dictionary = {
 	"vampiric": {"name": "Vampiric CQC", "desc": "Kills within 6 m\nheal +6 HP", "max": 5},
 	"glass_cannon": {"name": "Glass Cannon (Cursed)", "desc": "+55% damage, +25% fire rate\n-25% max HP", "max": 2},
 	"deadeye": {"name": "Airborne Deadeye", "desc": "Crit hits while airborne\ndeal +50% damage", "max": 3},
+	"split_shot": {"name": "Split Shot", "desc": "+2 bullets per shot, fanned in 4 deg steps\nSide pellets deal 60% damage", "max": 3},
+	"ricochet": {"name": "Ricochet Rounds", "desc": "Bullets bounce off walls (+1 per rank)\nEach bounce keeps 80% damage", "max": 3},
+	"overload": {"name": "Overload Precision", "desc": "A crit from a FULL magazine overcharges\nyour next shot: x2.5 damage, pierces", "max": 3},
+	"explosive": {"name": "Explosive Headshots", "desc": "Crit kills explode: 4 m blast,\n50% of the shot's damage + knockback", "max": 3},
 	"dash_reload": {"name": "Dash Reload", "desc": "Dashing instantly\nrefills your magazine", "max": 1},
 }
 

@@ -13,6 +13,7 @@ var crouch_label: Label
 var dash_label: Label
 var dash_bar: ProgressBar
 var combo_label: Label
+var overload_label: Label
 var cross_color: Color = Color(0.2, 1.0, 0.8, 0.9)
 var crit_tween: Tween
 
@@ -153,6 +154,22 @@ func build_hud_ui() -> void:
 	combo_label.visible = false
 	add_child(combo_label)
 
+	overload_label = Label.new()
+	overload_label.text = "OVERLOAD"
+	overload_label.anchor_left = 0.5
+	overload_label.anchor_right = 0.5
+	overload_label.anchor_top = 0.34
+	overload_label.anchor_bottom = 0.34
+	overload_label.offset_left = -120.0
+	overload_label.offset_right = 120.0
+	overload_label.offset_top = -16.0
+	overload_label.offset_bottom = 16.0
+	overload_label.horizontal_alignment = HORIZONTAL_ALIGNMENT_CENTER
+	overload_label.add_theme_font_size_override("font_size", 22)
+	overload_label.modulate = Color(1.0, 0.45, 0.1)
+	overload_label.visible = false
+	add_child(overload_label)
+
 func bind_signals() -> void:
 	var dash_known: bool = SaveManager.has_ability("dash")
 	dash_label.visible = dash_known
@@ -177,6 +194,7 @@ func bind_signals() -> void:
 			pistol.reloading_changed.connect(_on_reloading_changed)
 			pistol.crit_hit.connect(_on_crit_hit)
 			pistol.combo_changed.connect(_on_combo_changed)
+			pistol.overload_changed.connect(_on_overload_changed)
 			_on_ammo_changed(pistol.current_ammo, pistol.max_ammo)
 			_on_reloading_changed(pistol.is_reloading)
 
@@ -234,3 +252,6 @@ func _on_combo_changed(combo: int) -> void:
 	combo_label.pivot_offset = combo_label.size * 0.5
 	combo_label.scale = Vector2(1.25, 1.25)
 	create_tween().tween_property(combo_label, "scale", Vector2.ONE, 0.15)
+
+func _on_overload_changed(armed: bool) -> void:
+	overload_label.visible = armed

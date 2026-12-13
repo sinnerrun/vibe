@@ -107,8 +107,8 @@ func _unhandled_input(event: InputEvent) -> void:
 
 	if event is InputEventMouseMotion and Input.mouse_mode == Input.MOUSE_MODE_CAPTURED:
 		var motion: InputEventMouseMotion = event as InputEventMouseMotion
-		rotate_y(-motion.relative.x * mouse_sensitivity)
-		mouse_pitch -= motion.relative.y * mouse_sensitivity
+		rotate_y(-motion.screen_relative.x * mouse_sensitivity)
+		mouse_pitch -= motion.screen_relative.y * mouse_sensitivity
 		mouse_pitch = clampf(mouse_pitch, deg_to_rad(-89.0), deg_to_rad(89.0))
 
 func _physics_process(delta: float) -> void:
@@ -264,6 +264,11 @@ func update_camera(delta: float, input_vec: Vector2) -> void:
 		camera.position.y = lerp(camera.position.y, 0.0, 1.0 - exp(-15.0 * delta))
 		camera.position.x = lerp(camera.position.x, 0.0, 1.0 - exp(-15.0 * delta))
 
+
+# Chest-height point of the CURRENT capsule (shrinks while crouched). Enemies aim here, so
+# ducking no longer slides shots over your head.
+func get_center_mass() -> Vector3:
+	return global_position + Vector3(0.0, capsule_shape.height * 0.6, 0.0)
 
 # Called by enemies and projectiles. RunStats handles i-frames, armor and death.
 func take_damage(amount: float) -> void:

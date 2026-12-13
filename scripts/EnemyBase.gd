@@ -7,7 +7,6 @@ extends CharacterBody3D
 signal died(enemy: EnemyBase)
 
 const GOLD: Color = Color(1.0, 0.8, 0.2)
-const HEAD_ZONE: float = 0.5   # top 0.5 m of the standing collider = head
 
 var max_hp: float = 40.0
 var move_speed: float = 4.5
@@ -20,6 +19,14 @@ var body_radius: float = 0.38
 var stand_height: float = 1.75
 var crouch_height: float = 1.0
 var accel: float = 30.0
+var head_zone: float = 0.5          # top N metres of the standing collider count as head
+var head_radius: float = 0.27
+var head_drop: float = 0.0          # sinks the head into the shoulders (Brute)
+var head_color: Color = Color(0.0, 0.0, 0.0, 0.0)   # alpha 0 = auto (lighter body colour)
+var core_color: Color = GOLD
+var can_crouch: bool = true         # false = too tall for the 1.3 m tunnel
+var knockback_mult: float = 1.0
+var nav_layers: int = 1             # 1 = crawl navmesh (height 1.0), 2 = heavy navmesh (height 2.5)
 var hp_mult: float = 1.0   # set by the spawner BEFORE add_child
 
 var current_hp: float = 40.0
@@ -74,12 +81,12 @@ func build_body() -> void:
 	_body_mat.albedo_color = body_color
 	_body_mat.roughness = 0.5
 	_head_mat = StandardMaterial3D.new()
-	_head_mat.albedo_color = body_color.lightened(0.3)
+	_head_mat.albedo_color = head_color if head_color.a > 0.0 else body_color.lightened(0.3)
 	_head_mat.roughness = 0.45
 	_core_mat = StandardMaterial3D.new()
-	_core_mat.albedo_color = GOLD
+	_core_mat.albedo_color = core_color
 	_core_mat.emission_enabled = true
-	_core_mat.emission = GOLD
+	_core_mat.emission = core_color
 	_core_mat.emission_energy_multiplier = 2.5
 
 	_capsule = CapsuleShape3D.new()
@@ -104,8 +111,8 @@ func build_body() -> void:
 	torso.position = Vector3(0.0, torso_h * 0.5, 0.0)
 	_visual.add_child(torso)
 
-	var head_r: float = 0.27
-	var head_y: float = stand_height - head_r
+	var head_r: float = head_radius
+	var head_y: float = stand_height - head_r - head_drop
 	var head_mesh: SphereMesh = SphereMesh.new()
 	head_mesh.radius = head_r
 	head_mesh.height = head_r * 2.0
@@ -124,11 +131,32 @@ func build_body() -> void:
 	core.material_override = _core_mat
 	core.position = Vector3(0.0, head_y + 0.02, -head_r * 0.85)
 	_visual.add_child(core)
+	build_extra_visuals()
+
+# Override to add silhouette pieces (plates, coat...) under _visual.
+func build_extra_visuals() -> void:
+	pass
+
+func make_mat(color: Color, rough: float = 0.75) -> StandardMaterial3D:
+	var m: StandardMaterial3D = StandardMaterial3D.new()
+	m.albedo_color = color
+	m.roughness = rough
+	return m
+
+func add_box(size: Vector3, pos: Vector3, mat: Material) -> MeshInstance3D:
+	var bm: BoxMesh = BoxMesh.new()
+	bm.size = size
+	var mi: MeshInstance3D = MeshInstance3D.new()
+	mi.mesh = bm
+	mi.material_override = mat
+	mi.position = pos
+	_visual.add_child(mi)
+	return mi
 
 # Headshot test used by the Pistol: is this world-space hit point in the head zone?
 func is_head_hit(world_pos: Vector3) -> bool:
 	var scale_y: float = cur_height / stand_height
-	return (world_pos.y - global_position.y) >= cur_height - HEAD_ZONE * scale_y
+	return (world_pos.y - global_position.y) >= cur_height - head_zone * scale_y
 
 func _physics_process(delta: float) -> void:
 	if is_dead or player == null:
@@ -169,6 +197,8 @@ func has_los_to_player() -> bool:
 
 # Crawl under low ceilings (the 1.3 m tunnel): look straight up here and ~0.9 m ahead.
 func update_crouch(delta: float) -> void:
+	if not can_crouch:
+		return
 	if (Engine.get_physics_frames() + get_instance_id()) % 2 == 0:
 		var ahead: Vector3 = global_position
 		var h: Vector3 = Vector3(velocity.x, 0.0, velocity.z)
@@ -192,7 +222,7 @@ func update_nav(delta: float) -> void:
 	if _repath_timer <= 0.0:
 		_repath_timer = 0.3 + randf() * 0.2
 		_direct = to_p.length() < 4.0 and has_los_to_player()
-		_path = NavigationServer3D.map_get_path(get_world_3d().navigation_map, global_position, player.global_position, true)
+		_path = NavigationServer3D.map_get_path(get_world_3d().navigation_map, global_position, player.global_position, true, nav_layers)
 		_path_i = 1 if _path.size() > 1 else 0
 	if _direct or _path.size() < 2:
 		nav_dir = to_p.normalized() if to_p.length() > 0.01 else Vector3.ZERO
@@ -233,12 +263,33 @@ func get_separation() -> Vector3:
 			var diff: Vector3 = global_position - (other as Node3D).global_position
 			diff.y = 0.0
 			var d: float = diff.length()
-			if d > 0.001 and d < 1.1:
-				_sep_vec += diff / d * (1.1 - d) * 4.0
+			var min_d: float = body_radius + 0.15
+			if other is EnemyBase:
+				min_d += (other as EnemyBase).body_radius
+			else:
+				min_d += 0.4
+			if d > 0.001 and d < min_d:
+				_sep_vec += diff / d * (min_d - d) * 4.0
 	return _sep_vec
 
 func apply_knockback(impulse: Vector3) -> void:
-	knockback += Vector3(impulse.x, 0.0, impulse.z)
+	knockback += Vector3(impulse.x, 0.0, impulse.z) * knockback_mult
+
+# Shared melee behaviour: chase along the path, hit when in reach with a clear line.
+func melee_think(reach: float, max_dy: float) -> Vector3:
+	var to_player: Vector3 = player.global_position - global_position
+	var dy: float = absf(to_player.y)
+	to_player.y = 0.0
+	if to_player.length() <= reach and dy < max_dy:
+		if _attack_timer <= 0.0 and has_los_to_player():
+			_attack_timer = attack_cooldown
+			play_attack_anim()
+			player.take_damage(contact_damage)
+		return nav_dir * move_speed * 0.15
+	return nav_dir * move_speed
+
+func play_attack_anim() -> void:
+	pass
 
 # Returns true if this hit killed the enemy.
 func take_damage(amount: float, is_headshot: bool) -> bool:
@@ -261,7 +312,7 @@ func set_flash(v: float) -> void:
 	_body_mat.emission_enabled = v > 0.01
 	_body_mat.emission = Color.WHITE
 	_body_mat.emission_energy_multiplier = v * 2.5
-	_core_mat.emission = GOLD.lerp(Color.WHITE, v)
+	_core_mat.emission = core_color.lerp(Color.WHITE, v)
 	_core_mat.emission_energy_multiplier = 2.5 + v * 2.0
 
 func die() -> void:

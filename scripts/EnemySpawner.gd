@@ -8,6 +8,16 @@ extends Node
 @export var min_spawn_distance: float = 14.0
 @export var ring_half_size: float = 31.0
 @export var first_spawn_delay: float = 1.5
+@export var max_brutes: int = 6
+@export var max_spitters: int = 10
+
+# Tier-gated weights (tier = floor(run_time / 30)). Tier 3 and up use the last row.
+const WEIGHTS: Array = [
+	{"rusher": 100.0},
+	{"rusher": 75.0, "spitter": 25.0},
+	{"rusher": 60.0, "spitter": 25.0, "brute": 15.0},
+	{"rusher": 50.0, "spitter": 30.0, "brute": 20.0},
+]
 
 var elapsed: float = 0.0
 var spawn_timer: float = 0.0
@@ -36,8 +46,39 @@ func _process(delta: float) -> void:
 		if get_tree().get_nodes_in_group("enemy").size() < max_alive:
 			spawn_enemy()
 
+func count_alive(group_name: String) -> int:
+	return get_tree().get_nodes_in_group(group_name).size()
+
+# Weighted pick; a kind that is at its soft cap falls back to a Rusher.
+func pick_enemy_kind(tier: int) -> String:
+	var weights: Dictionary = WEIGHTS[mini(tier, WEIGHTS.size() - 1)]
+	var total: float = 0.0
+	for k: String in weights.keys():
+		total += float(weights[k])
+	var roll: float = randf() * total
+	var kind: String = "rusher"
+	for k: String in weights.keys():
+		roll -= float(weights[k])
+		if roll <= 0.0:
+			kind = k
+			break
+	if kind == "brute" and count_alive("brute") >= max_brutes:
+		return "rusher"
+	if kind == "spitter" and count_alive("spitter") >= max_spitters:
+		return "rusher"
+	return kind
+
+func make_enemy(kind: String) -> EnemyBase:
+	match kind:
+		"brute":
+			return Brute.new()
+		"spitter":
+			return Spitter.new()
+		_:
+			return Rusher.new()
+
 func spawn_enemy() -> void:
-	var enemy: EnemyBase = Rusher.new()   # milestone 6 adds weighted Brute/Spitter picks
+	var enemy: EnemyBase = make_enemy(pick_enemy_kind(current_tier()))
 	enemy.hp_mult = current_hp_mult()
 	enemy.position = pick_spawn_point(player.global_position)
 	get_parent().add_child(enemy)

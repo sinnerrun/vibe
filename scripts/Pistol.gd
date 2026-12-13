@@ -6,6 +6,7 @@ signal reloading_changed(is_reloading: bool)
 signal shot_fired()
 signal crit_hit()
 signal combo_changed(combo: int)
+signal overload_changed(armed: bool)
 
 @export_group("Pistol Settings")
 @export var max_ammo: int = 12
@@ -33,6 +34,18 @@ var is_reloading: bool = false
 var current_spread: float = 0.0
 var fire_timer: float = 0.0
 var crit_combo: int = 0
+var overcharged: bool = false
+var sight_mat: StandardMaterial3D
+var _casts_this_pull: int = 0
+var _tracer_mat: StandardMaterial3D
+var _tracer_mat_hot: StandardMaterial3D
+
+# Card limits. Hard cap on ray casts per trigger pull so Split x Ricochet x Pierce can't explode.
+const MAX_SEGMENTS_PER_RAY: int = 8
+const MAX_CASTS_PER_PULL: int = 40
+const SPLIT_ANGLE_DEG: float = 4.0
+const SIDE_PELLET_SCALE: float = 0.6
+const BOUNCE_DAMAGE_SCALE: float = 0.8
 var combo_timer: float = 0.0
 
 # Chained crit shots (one per trigger pull) refund ammo at these combo counts.
@@ -97,7 +110,7 @@ func build_procedural_gun() -> void:
 	barrel_mat.metallic = 0.95
 	barrel_mat.roughness = 0.2
 
-	var sight_mat: StandardMaterial3D = StandardMaterial3D.new()
+	sight_mat = StandardMaterial3D.new()
 	sight_mat.albedo_color = Color(0.0, 0.9, 1.0)
 	sight_mat.emission_enabled = true
 	sight_mat.emission = Color(0.0, 0.9, 1.0)
@@ -180,8 +193,8 @@ func build_procedural_gun() -> void:
 func _unhandled_input(event: InputEvent) -> void:
 	if event is InputEventMouseMotion and Input.mouse_mode == Input.MOUSE_MODE_CAPTURED:
 		var motion: InputEventMouseMotion = event as InputEventMouseMotion
-		sway_offset.x = clampf(sway_offset.x - motion.relative.x * 0.0005, -0.03, 0.03)
-		sway_offset.y = clampf(sway_offset.y + motion.relative.y * 0.0005, -0.03, 0.03)
+		sway_offset.x = clampf(sway_offset.x - motion.screen_relative.x * 0.0005, -0.03, 0.03)
+		sway_offset.y = clampf(sway_offset.y + motion.screen_relative.y * 0.0005, -0.03, 0.03)
 
 func _process(delta: float) -> void:
 	update_spread(delta)
@@ -248,6 +261,7 @@ func get_spread() -> float:
 	return current_spread
 
 func fire_shot() -> void:
+	var was_full: bool = current_ammo == max_ammo
 	current_ammo -= 1
 	ammo_changed.emit(current_ammo, max_ammo)
 	shot_fired.emit()
@@ -269,6 +283,9 @@ func fire_shot() -> void:
 	trigger_muzzle_flash()
 	# Ray first, bloom after: the first shot from a settled stance is dead-center.
 	var crit: bool = perform_hitscan()
+	# Overload: a crit from a shot fired at a FULL magazine overcharges the next shot.
+	if was_full and crit and card_rank("overload") > 0:
+		set_overcharged(true)
 	current_spread = minf(max_spread, current_spread + fire_spread_add * cm)
 	update_combo(crit)
 
@@ -312,63 +329,210 @@ func trigger_muzzle_flash() -> void:
 		muzzle_flash_mesh.visible = false
 	)
 
-# Fires one ray from the camera. Returns true if it landed a crit (enemy_head layer).
+func card_rank(id: String) -> int:
+	if player_ref != null and player_ref.stats != null:
+		return player_ref.stats.get_upgrade_rank(id)
+	return 0
+
+func set_overcharged(armed: bool) -> void:
+	if overcharged == armed:
+		return
+	overcharged = armed
+	overload_changed.emit(armed)
+	if sight_mat != null:
+		var c: Color = Color(1.0, 0.45, 0.1) if armed else Color(0.0, 0.9, 1.0)
+		sight_mat.albedo_color = c
+		sight_mat.emission = c
+		sight_mat.emission_energy_multiplier = 7.0 if armed else 3.0
+
+# One trigger pull: the base ray plus Split Shot pellets (3/5/7 rays). Returns true if ANY
+# ray landed a crit, which counts as a single combo step.
 func perform_hitscan() -> bool:
 	if not camera_ref:
 		return false
+	var cam_xform: Transform3D = camera_ref.global_transform
+	var from_pos: Vector3 = cam_xform.origin
+	var cam_up: Vector3 = cam_xform.basis.y
+	var base_dir: Vector3 = (-cam_xform.basis.z \
+		+ cam_xform.basis.x * randf_range(-current_spread, current_spread) \
+		+ cam_up * randf_range(-current_spread, current_spread)).normalized()
 
-	var space_state: PhysicsDirectSpaceState3D = camera_ref.get_world_3d().direct_space_state
-	var from_pos: Vector3 = camera_ref.global_position
+	var split_rank: int = card_rank("split_shot")
+	var bounces: int = card_rank("ricochet")
+	var overload_rank: int = card_rank("overload")
+	var overloaded: bool = overcharged
+	var over_mult: float = 1.0
+	var pierce: int = 0
+	if overloaded:
+		set_overcharged(false)   # the overcharge is spent by this pull
+		over_mult = 2.5 + 0.5 * float(maxi(overload_rank, 1) - 1)
+		pierce = maxi(overload_rank, 1)
+	var tracers: bool = split_rank > 0 or bounces > 0 or overloaded
 
-	var cam_forward: Vector3 = -camera_ref.global_transform.basis.z
-	var cam_right: Vector3 = camera_ref.global_transform.basis.x
-	var cam_up: Vector3 = camera_ref.global_transform.basis.y
-
-	var rand_x: float = randf_range(-current_spread, current_spread)
-	var rand_y: float = randf_range(-current_spread, current_spread)
-
-	var ray_dir: Vector3 = (cam_forward + cam_right * rand_x + cam_up * rand_y).normalized()
-	var to_pos: Vector3 = from_pos + ray_dir * fire_range
-
-	var query: PhysicsRayQueryParameters3D = PhysicsRayQueryParameters3D.create(from_pos, to_pos)
-	query.collide_with_bodies = true
-	query.collide_with_areas = false
-	query.collision_mask = (1 << 0) | (1 << 2) | (1 << 3)
-
+	var base_exclude: Array[RID] = []
 	if player_ref:
-		query.exclude = [player_ref.get_rid()]
+		base_exclude.append(player_ref.get_rid())
+	_casts_this_pull = 0
+	var any_crit: bool = false
+	for i in 1 + 2 * split_rank:
+		var dir: Vector3 = base_dir
+		var dmg_scale: float = 1.0
+		if i > 0:
+			# pellets fan out: -4, +4, -8, +8, -12, +12 degrees around the camera's up axis
+			var fan_step: int = (i + 1) >> 1
+			var side: float = -1.0 if (i & 1) == 1 else 1.0
+			dir = base_dir.rotated(cam_up, deg_to_rad(SPLIT_ANGLE_DEG * float(fan_step)) * side)
+			dmg_scale = SIDE_PELLET_SCALE
+		if trace_ray(from_pos, dir, dmg_scale, bounces, pierce, over_mult, base_exclude.duplicate(), tracers, overloaded):
+			any_crit = true
+	return any_crit
 
-	var hit_result: Dictionary = space_state.intersect_ray(query)
-	if hit_result.is_empty():
-		return false
+# Follows one ray: damages the first enemy it meets (then stops, or pierces on when
+# overcharged), bounces off world geometry (80% damage each time). Every collider it has
+# already hit is excluded from later segments, and segments + casts are hard-capped.
+func trace_ray(origin: Vector3, direction: Vector3, dmg_scale: float, bounces: int, pierce: int, over_mult: float, exclude: Array[RID], tracers: bool, hot: bool) -> bool:
+	var space: PhysicsDirectSpaceState3D = camera_ref.get_world_3d().direct_space_state
+	var crit: bool = false
+	var dir: Vector3 = direction
+	var pos0: Vector3 = origin
+	var vis_from: Vector3 = origin
+	if muzzle_flash_mesh != null:
+		vis_from = muzzle_flash_mesh.global_position
+	for seg in MAX_SEGMENTS_PER_RAY:
+		if _casts_this_pull >= MAX_CASTS_PER_PULL:
+			break
+		_casts_this_pull += 1
+		var end_pos: Vector3 = pos0 + dir * fire_range
+		var query: PhysicsRayQueryParameters3D = PhysicsRayQueryParameters3D.create(pos0, end_pos)
+		query.collide_with_bodies = true
+		query.collide_with_areas = false
+		query.collision_mask = (1 << 0) | (1 << 2) | (1 << 3)
+		query.exclude = exclude
+		var hit: Dictionary = space.intersect_ray(query)
+		if hit.is_empty():
+			if tracers:
+				draw_tracer(vis_from, end_pos, hot)
+			break
+		var hit_pos: Vector3 = hit["position"] as Vector3
+		var hit_norm: Vector3 = hit["normal"] as Vector3
+		var collider: Object = hit["collider"] as Object
+		if tracers:
+			draw_tracer(vis_from, hit_pos, hot)
+		vis_from = hit_pos
+		if _casts_this_pull <= 12:
+			spawn_hit_spark(hit_pos, hit_norm)
 
-	var hit_pos: Vector3 = hit_result["position"] as Vector3
-	var hit_norm: Vector3 = hit_result["normal"] as Vector3
-	var collider: Object = hit_result["collider"] as Object
-	spawn_hit_spark(hit_pos, hit_norm)
+		var target: Node = collider as Node
+		if target != null and not target.has_method("take_damage") and target.get_parent() != null:
+			target = target.get_parent()
 
-	var target: Node = collider as Node
-	if target != null and not target.has_method("take_damage") and target.get_parent() != null:
-		target = target.get_parent()
+		if target != null and target.has_method("take_damage"):
+			# Crit = enemy_head layer (4) OR the enemy reports the point is in its head zone.
+			var is_headshot: bool = false
+			if collider is CollisionObject3D:
+				is_headshot = ((collider as CollisionObject3D).collision_layer & (1 << 3)) != 0
+			if not is_headshot and target.has_method("is_head_hit"):
+				is_headshot = bool(target.call("is_head_hit", hit_pos))
+			var damage_amount: float = (headshot_damage if is_headshot else body_damage) * dmg_scale * over_mult
+			if player_ref != null and player_ref.stats != null:
+				damage_amount *= player_ref.stats.damage_mult
+				if is_headshot and not player_ref.is_on_floor():
+					damage_amount *= 1.0 + player_ref.stats.airborne_crit_bonus
+			var killed: bool = bool(target.call("take_damage", damage_amount, is_headshot))
+			if is_headshot:
+				crit = true
+				if killed and card_rank("explosive") > 0:
+					explode(hit_pos, damage_amount, card_rank("explosive"), target)
+			if pierce > 0 and collider is CollisionObject3D:
+				pierce -= 1
+				exclude.append((collider as CollisionObject3D).get_rid())
+				pos0 = hit_pos + dir * 0.05
+				continue
+			break
 
-	# Crit = a collider on the enemy_head layer (layer 4) OR the enemy says the hit point
-	# is inside its head zone (EnemyBase.is_head_hit).
-	var is_headshot: bool = false
-	if collider is CollisionObject3D:
-		is_headshot = ((collider as CollisionObject3D).collision_layer & (1 << 3)) != 0
-	if not is_headshot and target != null and target.has_method("is_head_hit"):
-		is_headshot = bool(target.call("is_head_hit", hit_pos))
+		# World geometry: ricochet if we still have bounces
+		if bounces > 0:
+			bounces -= 1
+			dmg_scale *= BOUNCE_DAMAGE_SCALE
+			dir = dir.bounce(hit_norm)
+			pos0 = hit_pos + hit_norm * 0.02
+			continue
+		break
+	return crit
 
-	var damage_amount: float = headshot_damage if is_headshot else body_damage
-	if player_ref != null and player_ref.stats != null:
-		damage_amount *= player_ref.stats.damage_mult
-		if is_headshot and not player_ref.is_on_floor():
-			damage_amount *= 1.0 + player_ref.stats.airborne_crit_bonus
+# Explosive Headshots: AoE around a crit kill. Radius 4.0/4.75/5.5 m, 50/65/80% of the
+# killing shot's damage. Distance-based over the enemy group, so an enemy's body and head
+# can never both be hit; blast kills don't chain.
+func explode(center: Vector3, shot_damage: float, rank: int, killed_enemy: Node) -> void:
+	var radius: float = 4.0 + 0.75 * float(rank - 1)
+	var fraction: float = 0.5 + 0.15 * float(rank - 1)
+	for n: Node in get_tree().get_nodes_in_group("enemy"):
+		if n == killed_enemy or not (n is EnemyBase):
+			continue
+		var e: EnemyBase = n as EnemyBase
+		if e.is_dead:
+			continue
+		var mid: Vector3 = e.global_position + Vector3(0.0, e.cur_height * 0.5, 0.0)
+		if mid.distance_to(center) <= radius:
+			var away: Vector3 = e.global_position - center
+			away.y = 0.0
+			if away.length() > 0.01:
+				e.apply_knockback(away.normalized() * 9.0)
+			e.take_damage(shot_damage * fraction, false)
+	explosion_visual(center, radius)
 
-	if target != null and target.has_method("take_damage"):
-		target.call("take_damage", damage_amount, is_headshot)
-		return is_headshot
-	return false
+func explosion_visual(center: Vector3, radius: float) -> void:
+	var scene: Node = get_tree().current_scene
+	if scene == null:
+		return
+	var mat: StandardMaterial3D = StandardMaterial3D.new()
+	mat.shading_mode = BaseMaterial3D.SHADING_MODE_UNSHADED
+	mat.transparency = BaseMaterial3D.TRANSPARENCY_ALPHA
+	mat.albedo_color = Color(1.0, 0.55, 0.1, 0.55)
+	mat.cull_mode = BaseMaterial3D.CULL_DISABLED
+	var mesh: SphereMesh = SphereMesh.new()
+	mesh.radius = 1.0
+	mesh.height = 2.0
+	mesh.material = mat
+	var mi: MeshInstance3D = MeshInstance3D.new()
+	mi.mesh = mesh
+	mi.cast_shadow = GeometryInstance3D.SHADOW_CASTING_SETTING_OFF
+	mi.scale = Vector3.ONE * 0.3
+	scene.add_child(mi)
+	mi.global_position = center
+	var tw: Tween = mi.create_tween()
+	tw.set_parallel(true)
+	tw.tween_property(mi, "scale", Vector3.ONE * radius, 0.2).set_ease(Tween.EASE_OUT)
+	tw.tween_property(mat, "albedo_color:a", 0.0, 0.2)
+	tw.chain().tween_callback(mi.queue_free)
+
+# Short-lived tracer line (amber; hot orange when overcharged). Frees itself in 0.1 s.
+func draw_tracer(from: Vector3, to: Vector3, hot: bool) -> void:
+	var length: float = from.distance_to(to)
+	var scene: Node = get_tree().current_scene
+	if length < 0.05 or scene == null:
+		return
+	if _tracer_mat == null:
+		_tracer_mat = StandardMaterial3D.new()
+		_tracer_mat.shading_mode = BaseMaterial3D.SHADING_MODE_UNSHADED
+		_tracer_mat.albedo_color = Color(1.0, 0.9, 0.55)
+		_tracer_mat_hot = StandardMaterial3D.new()
+		_tracer_mat_hot.shading_mode = BaseMaterial3D.SHADING_MODE_UNSHADED
+		_tracer_mat_hot.albedo_color = Color(1.0, 0.4, 0.1)
+	var bm: BoxMesh = BoxMesh.new()
+	bm.size = Vector3(0.02, 0.02, 1.0) if not hot else Vector3(0.04, 0.04, 1.0)
+	bm.material = _tracer_mat_hot if hot else _tracer_mat
+	var mi: MeshInstance3D = MeshInstance3D.new()
+	mi.mesh = bm
+	mi.cast_shadow = GeometryInstance3D.SHADOW_CASTING_SETTING_OFF
+	scene.add_child(mi)
+	var dir: Vector3 = (to - from) / length
+	var up: Vector3 = Vector3.UP if absf(dir.y) < 0.99 else Vector3.RIGHT
+	mi.look_at_from_position((from + to) * 0.5, to, up)
+	mi.scale = Vector3(1.0, 1.0, length)
+	var tw: Tween = mi.create_tween()
+	tw.tween_interval(0.06)
+	tw.tween_callback(mi.queue_free)
 
 func spawn_hit_spark(hit_pos: Vector3, hit_norm: Vector3) -> void:
 	var main_scene: Node = get_tree().current_scene

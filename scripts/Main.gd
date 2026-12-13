@@ -6,6 +6,14 @@ var dummy_scene: PackedScene = preload("res://scenes/TargetDummy.tscn")
 
 var nav_boxes: Array = []
 
+# F11 toggles fullscreen (UI scales via canvas_items stretch, so any resolution works).
+func _unhandled_input(event: InputEvent) -> void:
+	if event is InputEventKey:
+		var key: InputEventKey = event as InputEventKey
+		if key.pressed and not key.echo and key.keycode == KEY_F11:
+			var win: Window = get_window()
+			win.mode = Window.MODE_WINDOWED if win.mode == Window.MODE_FULLSCREEN else Window.MODE_FULLSCREEN
+
 func _ready() -> void:
 	setup_world_environment()
 	setup_lighting()
@@ -125,12 +133,17 @@ func setup_level_geometry() -> void:
 	# Ceiling: thickness 0.4, center y = 1.3 + 0.2 = 1.5
 	create_csg_box(Vector3(0.0, 1.5, -13.0), Vector3(3.0, 0.4, 10.0), tunnel_mat)
 
-# Bakes a navmesh straight from the box list (more reliable than parsing CSG nodes).
-# Agent height 1.0 on purpose: enemies crouch-crawl, so the 1.3 m tunnel is walkable.
+# Two navmeshes baked straight from the box list (more reliable than parsing CSG nodes):
+#  layer 1 "crawl": agent height 1.0, so the 1.3 m tunnel is walkable (Rusher, Spitter crawl)
+#  layer 2 "heavy": radius 0.75 / height 2.5, excludes the tunnel (Brutes route around it)
 func bake_navigation() -> void:
+	add_nav_region(0.5, 1.0, 1)
+	add_nav_region(0.75, 2.5, 2)
+
+func add_nav_region(radius: float, height: float, layer_bits: int) -> void:
 	var nav_mesh: NavigationMesh = NavigationMesh.new()
-	nav_mesh.agent_radius = 0.5
-	nav_mesh.agent_height = 1.0
+	nav_mesh.agent_radius = radius
+	nav_mesh.agent_height = height
 	nav_mesh.agent_max_climb = 0.25
 	nav_mesh.agent_max_slope = 45.0
 	var source: NavigationMeshSourceGeometryData3D = NavigationMeshSourceGeometryData3D.new()
@@ -142,6 +155,7 @@ func bake_navigation() -> void:
 	NavigationServer3D.bake_from_source_geometry_data(nav_mesh, source)
 	var region: NavigationRegion3D = NavigationRegion3D.new()
 	region.navigation_mesh = nav_mesh
+	region.navigation_layers = layer_bits
 	add_child(region)
 
 func create_csg_box(pos: Vector3, box_size: Vector3, mat: Material, rot_deg: Vector3 = Vector3.ZERO) -> void:

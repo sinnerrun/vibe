@@ -14,13 +14,4 @@ func configure() -> void:
 	body_color = Color(0.85, 0.08, 0.12)
 
 func think(_delta: float) -> Vector3:
-	var to_player: Vector3 = player.global_position - global_position
-	var dy: float = absf(to_player.y)
-	to_player.y = 0.0
-	if to_player.length() <= REACH and dy < 1.8:
-		# Bites need a clear line: no more chewing through tunnel walls.
-		if _attack_timer <= 0.0 and has_los_to_player():
-			_attack_timer = attack_cooldown
-			player.take_damage(contact_damage)
-		return nav_dir * move_speed * 0.15
-	return nav_dir * move_speed
+	return melee_think(REACH, 1.8)
