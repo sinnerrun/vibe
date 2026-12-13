@@ -182,6 +182,11 @@ func end_windup(cooldown: float) -> void:
 	_flare.visible = false
 	_core_mat.emission_energy_multiplier = 2.5
 
+# Cleaver: any hit that leaves it alive during the windup cancels the shot (1.5 s recovery).
+func interrupt_windup() -> void:
+	if _state == State.WINDUP:
+		end_windup(INTERRUPT_COOLDOWN)
+
 # A headshot that doesn't kill interrupts the windup.
 func take_damage(amount: float, is_headshot: bool) -> bool:
 	var killed: bool = super.take_damage(amount, is_headshot)

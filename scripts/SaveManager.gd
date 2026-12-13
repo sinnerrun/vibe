@@ -17,14 +17,14 @@ const UPGRADE_DESCS: Dictionary = {
 }
 
 # Abilities unlocked in the meta-shop. "available": false = not implemented yet (shown as
-# COMING SOON). Utilities (Cleaver, Grapple) arrive in later milestones.
+# COMING SOON). Cleaver is live (M8); Grapple arrives later.
 const ABILITY_IDS: Array[String] = ["dash", "air_dash", "double_jump", "cleaver", "grapple"]
 const UTILITY_IDS: Array[String] = ["cleaver", "grapple"]
 const ABILITIES: Dictionary = {
-	"dash": {"name": "Ground Dash", "cost": 35, "desc": "Q / Shift dash (on the ground)", "requires": ""},
+	"dash": {"name": "Ground Dash", "cost": 35, "desc": "Shift to dash (on the ground)", "requires": ""},
 	"air_dash": {"name": "Air Dash", "cost": 75, "desc": "Dash in mid-air, once per jump", "requires": "dash"},
 	"double_jump": {"name": "Double Jump", "cost": 60, "desc": "One extra jump in mid-air", "requires": ""},
-	"cleaver": {"name": "Kinetic Cleaver", "cost": 35, "desc": "Utility: wide close-range slash", "requires": "", "available": false},
+	"cleaver": {"name": "Kinetic Cleaver", "cost": 35, "desc": "Utility [Q]: wide close-range slash", "requires": ""},
 	"grapple": {"name": "Grapple Hook", "cost": 180, "desc": "Utility: swing toward walls and Brutes", "requires": "", "available": false},
 }
 

@@ -73,6 +73,9 @@ func _ready() -> void:
 	stats = RunStats.new()
 	stats.name = "RunStats"
 	add_child(stats)
+	var cleaver: Cleaver = Cleaver.new()
+	cleaver.name = "Cleaver"
+	add_child(cleaver)
 	gravity = ProjectSettings.get_setting("physics/3d/default_gravity", 9.8) as float
 	spawn_position = global_position
 	Input.mouse_mode = Input.MOUSE_MODE_CAPTURED
@@ -270,6 +273,10 @@ func update_camera(delta: float, input_vec: Vector2) -> void:
 		camera.position.y = lerp(camera.position.y, 0.0, 1.0 - exp(-15.0 * delta))
 		camera.position.x = lerp(camera.position.x, 0.0, 1.0 - exp(-15.0 * delta))
 
+
+# Instant camera roll kick (degrees); update_camera eases it back out. Used by the cleaver swing.
+func punch_roll(deg: float) -> void:
+	head.rotation.z += deg_to_rad(deg)
 
 # Chest-height point of the CURRENT capsule (shrinks while crouched). Enemies aim here, so
 # ducking no longer slides shots over your head.

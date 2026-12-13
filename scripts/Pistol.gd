@@ -73,6 +73,9 @@ var overload_glow: MeshInstance3D
 var inspect_tween: Tween
 var draw_tween: Tween
 var wall_retract: float = 0.0
+# Extra pose driven by Cleaver.gd while the blade swings (gun dips out of the way)
+var melee_offset: Vector3 = Vector3.ZERO
+var melee_rot: Vector3 = Vector3.ZERO
 
 # Visual offsets & sway
 var kickback_offset: Vector3 = Vector3.ZERO
@@ -399,7 +402,7 @@ func build_muzzle_fx() -> void:
 	overload_glow.visible = false
 	muzzle_point.add_child(overload_glow)
 
-# ---------- inspect (CS2-style, T) ----------
+# ---------- inspect (CS2-style, F) ----------
 
 func is_inspecting() -> bool:
 	return inspect_tween != null and inspect_tween.is_valid() and inspect_tween.is_running()
@@ -422,7 +425,7 @@ func start_inspect() -> void:
 	inspect_tween.tween_property(inspect_pivot, "position", Vector3.ZERO, 0.65).set_trans(Tween.TRANS_CUBIC).set_ease(Tween.EASE_IN_OUT)
 	inspect_tween.parallel().tween_property(inspect_pivot, "rotation_degrees", Vector3.ZERO, 0.65).set_trans(Tween.TRANS_CUBIC).set_ease(Tween.EASE_IN_OUT)
 
-# Firing, reloading, swapping or pressing T again all end the inspect at once (0.10 s snap).
+# Firing, reloading, swapping or pressing F again all end the inspect at once (0.10 s snap).
 # It never blocks input: the shot/reload that cancels it starts in the same frame.
 func cancel_inspect(snap: bool) -> void:
 	if inspect_tween != null and inspect_tween.is_valid():
@@ -490,8 +493,8 @@ func _process(delta: float) -> void:
 	# WeaponRoot carries the hip pose, sway, bob and wall retract; ActionPivot carries
 	# recoil and reload; InspectPivot is driven by its own tween.
 	weapon_root.position = hip_offset + Vector3(sway_offset.x, sway_offset.y, 0.0) + bob_offset \
-		+ Vector3(0.0, -0.05 * wall_retract, 0.16 * wall_retract)
-	weapon_root.rotation = Vector3(-sway_offset.y * 0.5 + 0.5 * wall_retract, sway_offset.x * 0.5, 0.0)
+		+ Vector3(0.0, -0.05 * wall_retract, 0.16 * wall_retract) + melee_offset
+	weapon_root.rotation = Vector3(-sway_offset.y * 0.5 + 0.5 * wall_retract, sway_offset.x * 0.5, 0.0) + melee_rot
 	action_pivot.position = kickback_offset + reload_pos
 	action_pivot.rotation = kickback_rot + reload_rot
 

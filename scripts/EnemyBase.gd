@@ -292,6 +292,10 @@ func play_attack_anim() -> void:
 	pass
 
 # Returns true if this hit killed the enemy.
+# Melee hook: cancels an attack telegraph. Only the Spitter has one.
+func interrupt_windup() -> void:
+	pass
+
 func take_damage(amount: float, is_headshot: bool) -> bool:
 	if is_dead:
 		return false

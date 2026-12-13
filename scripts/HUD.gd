@@ -11,6 +11,8 @@ var ammo_label: Label
 var reload_label: Label
 var crouch_label: Label
 var dash_label: Label
+var cleaver_label: Label
+var cleaver_bar: ProgressBar
 var dash_bar: ProgressBar
 var combo_label: Label
 var overload_label: Label
@@ -138,6 +140,32 @@ func build_hud_ui() -> void:
 	dash_bar.show_percentage = false
 	add_child(dash_bar)
 
+	# Utility (cleaver) cooldown, right of the dash readout. Hidden while no utility is equipped.
+	cleaver_label = Label.new()
+	cleaver_label.anchor_top = 1.0
+	cleaver_label.anchor_bottom = 1.0
+	cleaver_label.offset_left = 215.0
+	cleaver_label.offset_top = -75.0
+	cleaver_label.offset_right = 420.0
+	cleaver_label.offset_bottom = -50.0
+	cleaver_label.text = "[Q] CLEAVER: READY"
+	cleaver_label.add_theme_font_size_override("font_size", 18)
+	cleaver_label.modulate = Color(0.3, 1.0, 0.4)
+	add_child(cleaver_label)
+
+	cleaver_bar = ProgressBar.new()
+	cleaver_bar.anchor_top = 1.0
+	cleaver_bar.anchor_bottom = 1.0
+	cleaver_bar.offset_left = 215.0
+	cleaver_bar.offset_top = -45.0
+	cleaver_bar.offset_right = 365.0
+	cleaver_bar.offset_bottom = -30.0
+	cleaver_bar.min_value = 0.0
+	cleaver_bar.max_value = 1.0
+	cleaver_bar.value = 1.0
+	cleaver_bar.show_percentage = false
+	add_child(cleaver_bar)
+
 	# Crit combo readout (above crosshair)
 	combo_label = Label.new()
 	combo_label.anchor_left = 0.5
@@ -189,6 +217,12 @@ func bind_signals() -> void:
 	var dash_known: bool = SaveManager.has_ability("dash")
 	dash_label.visible = dash_known
 	dash_bar.visible = dash_known
+	var cleaver: Cleaver = get_tree().get_first_node_in_group("cleaver") as Cleaver
+	var cleaver_on: bool = cleaver != null and cleaver.is_unlocked()
+	cleaver_label.visible = cleaver_on
+	cleaver_bar.visible = cleaver_on
+	if cleaver_on:
+		cleaver.cooldown_changed.connect(_on_cleaver_cooldown_changed)
 	var player: Player = get_tree().get_first_node_in_group("player") as Player
 	if not player:
 		player = get_parent().find_child("Player", true, false) as Player
@@ -245,6 +279,15 @@ func _on_dash_cooldown_changed(ratio: float) -> void:
 	else:
 		dash_label.text = "DASH: " + str(int(ratio * 100.0)) + "%"
 		dash_label.modulate = Color(1.0, 0.7, 0.2)
+
+func _on_cleaver_cooldown_changed(ratio: float) -> void:
+	cleaver_bar.value = ratio
+	if ratio >= 1.0:
+		cleaver_label.text = "[Q] CLEAVER: READY"
+		cleaver_label.modulate = Color(0.3, 1.0, 0.4)
+	else:
+		cleaver_label.text = "[Q] CLEAVER: " + str(int(ratio * 100.0)) + "%"
+		cleaver_label.modulate = Color(1.0, 0.7, 0.2)
 
 func _on_crit_hit() -> void:
 	if crit_tween != null and crit_tween.is_valid():

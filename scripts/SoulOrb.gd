@@ -32,6 +32,11 @@ static func spawn(parent: Node, pos: Vector3, count: int, orb_value: float) -> v
 		orb._vel = Vector3(randf_range(-2.5, 2.5), randf_range(3.5, 5.5), randf_range(-2.5, 2.5))
 		parent.add_child(orb)
 
+# Cleaver Soul Pull: lock onto the player now. The normal magnet ramp continues from `speed`.
+func pull_to_player(speed: float) -> void:
+	_magnetized = true
+	_magnet_speed = maxf(_magnet_speed, speed)
+
 func _ready() -> void:
 	add_to_group("orb")
 	var mat: StandardMaterial3D = StandardMaterial3D.new()

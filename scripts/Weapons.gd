@@ -20,7 +20,7 @@ const DATA: Dictionary = {
 		"bloom_deg": 0.9, "move_spread": 0.003, "air_spread": 0.025, "max_spread": 0.06,
 		"recoil_pitch": 1.2, "recoil_yaw": 0.3, "kick_mult": 1.0,
 		"combo_timeout": 4.0, "pierce": 0, "pierce_falloff": 1.0, "flash_scale": 1.0,
-		"hip_offset": Vector3(0.18, -0.13, -0.34),
+		"hip_offset": Vector3(0.18, -0.15, -0.34),
 		"trait": "Street Tempo: 50% less movement spread",
 	},
 	"deagle50": {
@@ -30,7 +30,7 @@ const DATA: Dictionary = {
 		"bloom_deg": 2.2, "move_spread": 0.006, "air_spread": 0.025, "max_spread": 0.08,
 		"recoil_pitch": 3.0, "recoil_yaw": 0.75, "kick_mult": 1.8,
 		"combo_timeout": 4.0, "pierce": 1, "pierce_falloff": 0.75, "flash_scale": 1.6,
-		"hip_offset": Vector3(0.18, -0.135, -0.36),
+		"hip_offset": Vector3(0.18, -0.155, -0.36),
 		"trait": "Over-Penetration: pierces 1 extra enemy (75% dmg)",
 	},
 	"tactical_suppressed": {
@@ -40,7 +40,7 @@ const DATA: Dictionary = {
 		"bloom_deg": 0.55, "move_spread": 0.006, "air_spread": 0.00875, "max_spread": 0.05,
 		"recoil_pitch": 0.87, "recoil_yaw": 0.21, "kick_mult": 0.8,
 		"combo_timeout": 6.0, "pierce": 0, "pierce_falloff": 1.0, "flash_scale": 0.3,
-		"hip_offset": Vector3(0.18, -0.13, -0.36),
+		"hip_offset": Vector3(0.18, -0.15, -0.36),
 		"trait": "Deadeye Window: crit combo lasts 6 s",
 	},
 }
