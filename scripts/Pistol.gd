@@ -94,6 +94,11 @@ var camera_ref: Camera3D
 
 func _ready() -> void:
 	add_to_group("pistol")
+	# The Viewmodel node carries an offset in Player.tscn (0.2, -0.22, -0.4). The rig owns the
+	# placement now (WeaponRoot + hip_offset), so zero this node or the two offsets add up.
+	position = Vector3.ZERO
+	rotation = Vector3.ZERO
+	scale = Vector3.ONE
 	build_pivots()
 	var id: String = SaveManager.equipped_weapon
 	if not Weapons.DATA.has(id) or not SaveManager.has_weapon(id):
@@ -344,7 +349,11 @@ func apply_skin(skin_id: String) -> void:
 			var base_name: String = base.resource_name if base != null else ""
 			if base_name == "SightDot":
 				continue
-			mi.set_surface_override_material(i, mats[Weapons.slot_for_material(base_name, i)])
+			var skin_mat: StandardMaterial3D = mats[Weapons.slot_for_material(base_name, i)]
+			# keep the model's own albedo texture (e.g. the grip grain) under the skin colour
+			if base is BaseMaterial3D and (base as BaseMaterial3D).albedo_texture != null:
+				skin_mat.albedo_texture = (base as BaseMaterial3D).albedo_texture
+			mi.set_surface_override_material(i, skin_mat)
 
 func build_muzzle_fx() -> void:
 	muzzle_flash_light = OmniLight3D.new()
