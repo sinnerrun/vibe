@@ -29,6 +29,13 @@ const ABILITIES: Dictionary = {
 }
 
 var soul_essence: int = 0
+var unlocked_weapons: Dictionary = {}
+var equipped_weapon: String = "street_compact"
+var unlocked_skins: Dictionary = {}
+var equipped_skin: String = "standard"
+var lifetime_headshots: int = 0   # crit pulls, all runs
+var best_run_time: float = 0.0
+var best_combo: int = 0
 var unlocked: Dictionary = {}
 var equipped_utility: String = ""
 var runs_completed: int = 0
@@ -40,6 +47,7 @@ func _ready() -> void:
 		ranks[id] = 0
 	for aid: String in ABILITY_IDS:
 		unlocked[aid] = false
+	_reset_loadout()
 	load_data()
 
 func load_data() -> void:
@@ -49,6 +57,19 @@ func load_data() -> void:
 	soul_essence = maxi(0, int(cfg.get_value("progress", "soul_essence", 0)))
 	runs_completed = maxi(0, int(cfg.get_value("progress", "runs_completed", 0)))
 	equipped_utility = String(cfg.get_value("progress", "equipped_utility", ""))
+	equipped_weapon = String(cfg.get_value("progress", "equipped_weapon", "street_compact"))
+	equipped_skin = String(cfg.get_value("progress", "equipped_skin", "standard"))
+	lifetime_headshots = maxi(0, int(cfg.get_value("progress", "lifetime_headshots", 0)))
+	best_run_time = maxf(0.0, float(cfg.get_value("progress", "best_run_time", 0.0)))
+	best_combo = maxi(0, int(cfg.get_value("progress", "best_combo", 0)))
+	for wid: String in Weapons.IDS:
+		unlocked_weapons[wid] = bool(cfg.get_value("weapons", wid, unlocked_weapons[wid]))
+	for sid: String in Weapons.SKIN_IDS:
+		unlocked_skins[sid] = bool(cfg.get_value("skins", sid, unlocked_skins[sid]))
+	if not has_weapon(equipped_weapon):
+		equipped_weapon = "street_compact"
+	if not has_skin(equipped_skin):
+		equipped_skin = "standard"
 	for aid: String in ABILITY_IDS:
 		unlocked[aid] = bool(cfg.get_value("unlocks", aid, false))
 	for id: String in UPGRADE_IDS:
@@ -59,6 +80,15 @@ func save_data() -> void:
 	cfg.set_value("progress", "soul_essence", soul_essence)
 	cfg.set_value("progress", "runs_completed", runs_completed)
 	cfg.set_value("progress", "equipped_utility", equipped_utility)
+	cfg.set_value("progress", "equipped_weapon", equipped_weapon)
+	cfg.set_value("progress", "equipped_skin", equipped_skin)
+	cfg.set_value("progress", "lifetime_headshots", lifetime_headshots)
+	cfg.set_value("progress", "best_run_time", best_run_time)
+	cfg.set_value("progress", "best_combo", best_combo)
+	for wid: String in Weapons.IDS:
+		cfg.set_value("weapons", wid, bool(unlocked_weapons[wid]))
+	for sid: String in Weapons.SKIN_IDS:
+		cfg.set_value("skins", sid, bool(unlocked_skins[sid]))
 	for aid: String in ABILITY_IDS:
 		cfg.set_value("unlocks", aid, bool(unlocked[aid]))
 	for id: String in UPGRADE_IDS:
@@ -82,6 +112,9 @@ func add_essence(amount: int) -> void:
 func is_first_run() -> bool:
 	if runs_completed > 0 or soul_essence > 0:
 		return false
+	for wid: String in Weapons.IDS:
+		if int((Weapons.DATA[wid] as Dictionary)["cost"]) > 0 and has_weapon(wid):
+			return false
 	for aid: String in ABILITY_IDS:
 		if has_ability(aid):
 			return false
@@ -94,6 +127,82 @@ func is_first_run() -> bool:
 func finish_run(essence: int) -> void:
 	runs_completed += 1
 	add_essence(essence)
+
+func _reset_loadout() -> void:
+	for wid: String in Weapons.IDS:
+		unlocked_weapons[wid] = int((Weapons.DATA[wid] as Dictionary)["cost"]) == 0
+	for sid: String in Weapons.SKIN_IDS:
+		unlocked_skins[sid] = sid == "standard"
+	equipped_weapon = "street_compact"
+	equipped_skin = "standard"
+	lifetime_headshots = 0
+	best_run_time = 0.0
+	best_combo = 0
+
+func has_weapon(id: String) -> bool:
+	return bool(unlocked_weapons.get(id, false))
+
+func weapon_cost(id: String) -> int:
+	return int((Weapons.DATA[id] as Dictionary)["cost"])
+
+func buy_weapon(id: String) -> bool:
+	if has_weapon(id) or soul_essence < weapon_cost(id):
+		return false
+	soul_essence -= weapon_cost(id)
+	unlocked_weapons[id] = true
+	save_data()
+	return true
+
+func equip_weapon(id: String) -> void:
+	if has_weapon(id):
+		equipped_weapon = id
+		save_data()
+
+func has_skin(id: String) -> bool:
+	return bool(unlocked_skins.get(id, false))
+
+func equip_skin(id: String) -> void:
+	if has_skin(id):
+		equipped_skin = id
+		save_data()
+
+# "37 / 100 lifetime crits" style progress for a locked skin.
+func skin_progress(id: String) -> String:
+	var s: Dictionary = Weapons.SKINS[id]
+	var amount: int = int(s["amount"])
+	match String(s["kind"]):
+		"headshots":
+			return "%d / %d" % [mini(lifetime_headshots, amount), amount]
+		"survive":
+			return "best %d:%02d / %d:%02d" % [floori(best_run_time / 60.0), int(best_run_time) % 60, floori(amount / 60.0), amount % 60]
+		"combo":
+			return "best x%d / x%d" % [mini(best_combo, amount), amount]
+	return ""
+
+# End-of-run bookkeeping for skin unlocks. Returns the skin ids unlocked by THIS run.
+func record_run(run_time: float, crits: int, combo: int) -> Array[String]:
+	lifetime_headshots += maxi(0, crits)
+	best_run_time = maxf(best_run_time, run_time)
+	best_combo = maxi(best_combo, combo)
+	var fresh: Array[String] = []
+	for sid: String in Weapons.SKIN_IDS:
+		if has_skin(sid):
+			continue
+		var s: Dictionary = Weapons.SKINS[sid]
+		var amount: int = int(s["amount"])
+		var ok: bool = false
+		match String(s["kind"]):
+			"headshots":
+				ok = lifetime_headshots >= amount
+			"survive":
+				ok = best_run_time >= float(amount)
+			"combo":
+				ok = best_combo >= amount
+		if ok:
+			unlocked_skins[sid] = true
+			fresh.append(sid)
+	save_data()
+	return fresh
 
 func has_ability(id: String) -> bool:
 	return bool(unlocked.get(id, false))
@@ -149,6 +258,7 @@ func try_buy(id: String) -> bool:
 
 func reset_save() -> void:
 	soul_essence = 0
+	_reset_loadout()
 	equipped_utility = ""
 	for aid: String in ABILITY_IDS:
 		unlocked[aid] = false

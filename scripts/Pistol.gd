@@ -7,6 +7,7 @@ signal shot_fired()
 signal crit_hit()
 signal combo_changed(combo: int)
 signal overload_changed(armed: bool)
+signal weapon_changed(weapon_name: String)
 
 @export_group("Pistol Settings")
 @export var max_ammo: int = 12
@@ -52,9 +53,28 @@ var combo_timer: float = 0.0
 # 15+ refunds 5 every 5 crits. A pull with no crit (body hit or miss) resets the chain.
 const COMBO_REFUNDS: Dictionary = {3: 1, 5: 3, 10: 4}
 
+# Active weapon (see Weapons.gd)
+var weapon_id: String = ""
+var kick_mult: float = 1.0
+var recoil_pitch_deg: float = 1.2
+var recoil_yaw_deg: float = 0.3
+var pierce_extra: int = 0
+var pierce_falloff: float = 1.0
+var flash_scale: float = 1.0
+var hip_offset: Vector3 = Vector3(0.18, -0.13, -0.34)
+
+# Viewmodel rig: WeaponRoot (hip offset, sway, bob) > InspectPivot > ActionPivot (recoil, reload) > model
+var weapon_root: Node3D
+var inspect_pivot: Node3D
+var action_pivot: Node3D
+var model_root: Node3D
+var muzzle_point: Node3D
+var overload_glow: MeshInstance3D
+var inspect_tween: Tween
+var draw_tween: Tween
+var wall_retract: float = 0.0
+
 # Visual offsets & sway
-var rest_position: Vector3 = Vector3(0.2, -0.22, -0.4)
-var rest_rotation: Vector3 = Vector3.ZERO
 var kickback_offset: Vector3 = Vector3.ZERO
 var kickback_rot: Vector3 = Vector3.ZERO
 var sway_offset: Vector2 = Vector2.ZERO
@@ -65,6 +85,7 @@ var reload_rot: Vector3 = Vector3.ZERO
 # Child node refs created procedurally
 var muzzle_flash_light: OmniLight3D
 var muzzle_flash_mesh: MeshInstance3D
+var _warned_models: Dictionary = {}
 var reload_tween: Tween
 
 # Player & Camera refs
@@ -72,14 +93,12 @@ var player_ref: Player
 var camera_ref: Camera3D
 
 func _ready() -> void:
-	current_ammo = max_ammo
-	current_spread = base_spread
-	position = rest_position
-	rotation = rest_rotation
 	add_to_group("pistol")
-
-	build_procedural_gun()
-
+	build_pivots()
+	var id: String = SaveManager.equipped_weapon
+	if not Weapons.DATA.has(id) or not SaveManager.has_weapon(id):
+		id = "street_compact"
+	equip_weapon(id)
 	# Defer finding references until scene tree is fully built
 	call_deferred("bind_references")
 
@@ -94,82 +113,247 @@ func bind_references() -> void:
 		player_ref.dash_started.connect(_on_dash_started)
 	ammo_changed.emit(current_ammo, max_ammo)
 
-func build_procedural_gun() -> void:
-	# Materials
-	var slide_mat: StandardMaterial3D = StandardMaterial3D.new()
-	slide_mat.albedo_color = Color(0.15, 0.15, 0.18)
-	slide_mat.metallic = 0.9
-	slide_mat.roughness = 0.35
+func build_pivots() -> void:
+	weapon_root = Node3D.new()
+	weapon_root.name = "WeaponRoot"
+	add_child(weapon_root)
+	inspect_pivot = Node3D.new()
+	inspect_pivot.name = "InspectPivot"
+	weapon_root.add_child(inspect_pivot)
+	action_pivot = Node3D.new()
+	action_pivot.name = "ActionPivot"
+	inspect_pivot.add_child(action_pivot)
+	model_root = Node3D.new()
+	model_root.name = "ModelRoot"
+	action_pivot.add_child(model_root)
 
-	var grip_mat: StandardMaterial3D = StandardMaterial3D.new()
-	grip_mat.albedo_color = Color(0.1, 0.1, 0.12)
-	grip_mat.roughness = 0.8
+# Swaps the active weapon: stats, model, skin, muzzle FX. Full magazine on equip.
+func equip_weapon(id: String) -> void:
+	if not Weapons.DATA.has(id) or model_root == null:
+		return
+	cancel_inspect(false)
+	if reload_tween != null and reload_tween.is_valid():
+		reload_tween.kill()
+	if is_reloading:
+		is_reloading = false
+		reloading_changed.emit(false)
+	reload_pos = Vector3.ZERO
+	reload_rot = Vector3.ZERO
+	weapon_id = id
+	var w: Dictionary = Weapons.DATA[id]
+	max_ammo = int(w["max_ammo"])
+	reload_time = float(w["reload"])
+	fire_cooldown = float(w["cooldown"])
+	body_damage = float(w["body"])
+	headshot_damage = float(w["head"])
+	fire_spread_add = tan(deg_to_rad(float(w["bloom_deg"])))
+	move_spread_mult = float(w["move_spread"])
+	air_spread_add = float(w["air_spread"])
+	max_spread = float(w["max_spread"])
+	recoil_pitch_deg = float(w["recoil_pitch"])
+	recoil_yaw_deg = float(w["recoil_yaw"])
+	kick_mult = float(w["kick_mult"])
+	combo_timeout = float(w["combo_timeout"])
+	pierce_extra = int(w["pierce"])
+	pierce_falloff = float(w["pierce_falloff"])
+	flash_scale = float(w["flash_scale"])
+	hip_offset = w["hip_offset"] as Vector3
 
-	var barrel_mat: StandardMaterial3D = StandardMaterial3D.new()
-	barrel_mat.albedo_color = Color(0.7, 0.7, 0.75)
-	barrel_mat.metallic = 0.95
-	barrel_mat.roughness = 0.2
+	build_model(id)
+	apply_skin(SaveManager.equipped_skin)
+	build_muzzle_fx()
+
+	current_ammo = max_ammo
+	current_spread = base_spread
+	fire_timer = 0.0
+	set_overcharged(false)
+	if crit_combo > 0:
+		crit_combo = 0
+		combo_changed.emit(0)
+	ammo_changed.emit(current_ammo, max_ammo)
+	weapon_changed.emit(Weapons.weapon_name(id))
+	play_draw()
+
+func play_draw() -> void:
+	if draw_tween != null and draw_tween.is_valid():
+		draw_tween.kill()
+	reload_pos = Vector3(0.0, -0.18, 0.06)
+	draw_tween = create_tween()
+	draw_tween.tween_property(self, "reload_pos", Vector3.ZERO, 0.28).set_trans(Tween.TRANS_QUAD).set_ease(Tween.EASE_OUT)
+
+# ---------- model loading ----------
+
+# Loads the weapon .glb (falls back to a procedural stand-in if the file is missing),
+# recentres it, checks scale/orientation and locates the MuzzlePoint.
+func build_model(id: String) -> void:
+	for c in model_root.get_children():
+		model_root.remove_child(c)
+		c.queue_free()
+	muzzle_point = null
+	sight_mat = null
+	var w: Dictionary = Weapons.DATA[id]
+	var path: String = Weapons.model_path(id)
+	var model: Node3D = null
+	if ResourceLoader.exists(path):
+		var res: Resource = load(path)
+		if res is PackedScene:
+			model = (res as PackedScene).instantiate() as Node3D
+	if model != null:
+		model.name = "Model"
+		model_root.add_child(model)
+		fit_and_orient(model, float(w["length"]), id)
+	else:
+		if not _warned_models.has(id):
+			_warned_models[id] = true
+			push_warning("Weapon model not found: %s (using procedural stand-in)" % path)
+		model = build_fallback_model(float(w["length"]))
+	muzzle_point = find_muzzle(model)
+	if muzzle_point == null:
+		muzzle_point = make_front_muzzle(model)
+
+func model_aabb(model: Node3D) -> AABB:
+	var inv: Transform3D = model_root.global_transform.affine_inverse()
+	var result: AABB = AABB()
+	var first: bool = true
+	var meshes: Array[Node] = model.find_children("*", "MeshInstance3D", true, false)
+	if model is MeshInstance3D:
+		meshes.append(model)
+	for n: Node in meshes:
+		var mi: MeshInstance3D = n as MeshInstance3D
+		if mi.mesh == null or is_effect_node(mi, model):
+			continue
+		var box: AABB = (inv * mi.global_transform) * mi.get_aabb()
+		if first:
+			result = box
+			first = false
+		else:
+			result = result.merge(box)
+	return result
+
+# Muzzle flash / overload glow live under the MuzzlePoint; they must not count as gun geometry.
+func is_effect_node(node: Node, model: Node) -> bool:
+	var n: Node = node.get_parent()
+	while n != null and n != model:
+		if n.name == "MuzzlePoint":
+			return true
+		n = n.get_parent()
+	return false
+
+func find_muzzle(model: Node3D) -> Node3D:
+	var exact: Node = model.find_child("MuzzlePoint", true, false)
+	if exact is Node3D:
+		return exact as Node3D
+	for n: Node in model.find_children("*", "Node3D", true, false):
+		# fuzzy match: only empty marker nodes (no mesh, no children), never a model root
+		if String(n.name).to_lower().contains("muzzle") and n.get_child_count() == 0 and not (n is MeshInstance3D):
+			return n as Node3D
+	return null
+
+# No MuzzlePoint in the file: put one at the front-top of the model's bounds.
+func make_front_muzzle(model: Node3D) -> Node3D:
+	var box: AABB = model_aabb(model)
+	var mp: Node3D = Node3D.new()
+	mp.name = "MuzzlePoint"
+	model.add_child(mp)
+	var c: Vector3 = box.get_center()
+	mp.global_position = model_root.to_global(Vector3(c.x, c.y + box.size.y * 0.25, box.position.z))
+	return mp
+
+func fit_and_orient(model: Node3D, target_length: float, id: String) -> void:
+	var box: AABB = model_aabb(model)
+	if box.size.length() < 0.0001:
+		return
+	var longest: float = maxf(box.size.x, maxf(box.size.y, box.size.z))
+	# Wrong export scale (cm / mm / huge): rescale to the spec length.
+	if longest < target_length * 0.65 or longest > target_length * 1.5:
+		push_warning("%s: model is %.3f m long, expected ~%.2f m - rescaling" % [id, longest, target_length])
+		model.scale *= target_length / longest   # multiply: the file may carry its own root scale
+		box = model_aabb(model)
+	# The barrel must point -Z: if the muzzle sits behind the centre, spin the model round.
+	var mp: Node3D = find_muzzle(model)
+	if mp != null:
+		var mp_local: Vector3 = model_root.global_transform.affine_inverse() * mp.global_position
+		if mp_local.z > box.get_center().z + 0.001:
+			push_warning("%s: MuzzlePoint faces +Z - rotating the model 180 degrees" % id)
+			model.rotate_y(PI)
+			box = model_aabb(model)
+	# Recentre so every weapon sits on hip_offset the same way, whatever its origin is.
+	model.position -= box.get_center()
+
+# Stand-in used only when the .glb is missing. Slot materials carry the real slot names.
+func build_fallback_model(target_length: float) -> Node3D:
+	var mats: Array[StandardMaterial3D] = Weapons.skin_materials("standard")
+	var model: Node3D = Node3D.new()
+	model.name = "Model"
+	model.scale = Vector3.ONE * (target_length / 0.21)
+	model_root.add_child(model)
+
+	var slide: BoxMesh = BoxMesh.new()
+	slide.size = Vector3(0.05, 0.06, 0.2)
+	add_part(model, slide, Vector3(0.0, 0.0, 0.0), mats[0])
+	var grip: BoxMesh = BoxMesh.new()
+	grip.size = Vector3(0.04, 0.12, 0.05)
+	add_part(model, grip, Vector3(0.0, -0.07, 0.04), mats[2], Vector3(-15.0, 0.0, 0.0))
+	var barrel: CylinderMesh = CylinderMesh.new()
+	barrel.top_radius = 0.012
+	barrel.bottom_radius = 0.012
+	barrel.height = 0.24
+	add_part(model, barrel, Vector3(0.0, 0.01, -0.05), mats[1], Vector3(90.0, 0.0, 0.0))
 
 	sight_mat = StandardMaterial3D.new()
+	sight_mat.resource_name = "SightDot"
 	sight_mat.albedo_color = Color(0.0, 0.9, 1.0)
 	sight_mat.emission_enabled = true
 	sight_mat.emission = Color(0.0, 0.9, 1.0)
 	sight_mat.emission_energy_multiplier = 3.0
+	var dot: SphereMesh = SphereMesh.new()
+	dot.radius = 0.005
+	dot.height = 0.01
+	add_part(model, dot, Vector3(0.0, 0.035, -0.09), sight_mat)
 
-	# Slide
-	var slide_mesh: BoxMesh = BoxMesh.new()
-	slide_mesh.size = Vector3(0.05, 0.06, 0.2)
-	slide_mesh.material = slide_mat
-	var slide_node: MeshInstance3D = MeshInstance3D.new()
-	slide_node.mesh = slide_mesh
-	slide_node.cast_shadow = GeometryInstance3D.SHADOW_CASTING_SETTING_OFF
-	add_child(slide_node)
+	var mp: Node3D = Node3D.new()
+	mp.name = "MuzzlePoint"
+	mp.position = Vector3(0.0, 0.01, -0.17)
+	model.add_child(mp)
+	return model
 
-	# Grip
-	var grip_mesh: BoxMesh = BoxMesh.new()
-	grip_mesh.size = Vector3(0.04, 0.12, 0.05)
-	grip_mesh.material = grip_mat
-	var grip_node: MeshInstance3D = MeshInstance3D.new()
-	grip_node.mesh = grip_mesh
-	grip_node.position = Vector3(0, -0.07, 0.04)
-	grip_node.rotation_degrees = Vector3(-15, 0, 0)
-	grip_node.cast_shadow = GeometryInstance3D.SHADOW_CASTING_SETTING_OFF
-	add_child(grip_node)
+func add_part(parent: Node3D, mesh: PrimitiveMesh, pos: Vector3, mat: Material, rot_deg: Vector3 = Vector3.ZERO) -> void:
+	mesh.material = mat
+	var mi: MeshInstance3D = MeshInstance3D.new()
+	mi.mesh = mesh
+	mi.position = pos
+	mi.rotation_degrees = rot_deg
+	mi.cast_shadow = GeometryInstance3D.SHADOW_CASTING_SETTING_OFF
+	parent.add_child(mi)
 
-	# Barrel (longer so it sticks out past the slide)
-	var barrel_mesh: CylinderMesh = CylinderMesh.new()
-	barrel_mesh.top_radius = 0.012
-	barrel_mesh.bottom_radius = 0.012
-	barrel_mesh.height = 0.24
-	barrel_mesh.material = barrel_mat
-	var barrel_node: MeshInstance3D = MeshInstance3D.new()
-	barrel_node.mesh = barrel_mesh
-	barrel_node.position = Vector3(0, 0.01, -0.05)
-	barrel_node.rotation_degrees = Vector3(90, 0, 0)
-	barrel_node.cast_shadow = GeometryInstance3D.SHADOW_CASTING_SETTING_OFF
-	add_child(barrel_node)
+# Applies a skin by overriding the 3 material slots (matched by material name, falling
+# back to surface index). "standard" removes overrides so the .glb's own materials show.
+func apply_skin(skin_id: String) -> void:
+	if model_root == null:
+		return
+	var mats: Array[StandardMaterial3D] = Weapons.skin_materials(skin_id)
+	for n: Node in model_root.find_children("*", "MeshInstance3D", true, false):
+		var mi: MeshInstance3D = n as MeshInstance3D
+		if mi.mesh == null:
+			continue
+		for i in mi.mesh.get_surface_count():
+			if skin_id == "standard":
+				mi.set_surface_override_material(i, null)
+				continue
+			var base: Material = mi.mesh.surface_get_material(i)
+			var base_name: String = base.resource_name if base != null else ""
+			if base_name == "SightDot":
+				continue
+			mi.set_surface_override_material(i, mats[Weapons.slot_for_material(base_name, i)])
 
-	# Sight Dot
-	var sight_mesh: SphereMesh = SphereMesh.new()
-	sight_mesh.radius = 0.005
-	sight_mesh.height = 0.01
-	sight_mesh.material = sight_mat
-	var sight_node: MeshInstance3D = MeshInstance3D.new()
-	sight_node.mesh = sight_mesh
-	sight_node.position = Vector3(0, 0.035, -0.09)
-	sight_node.cast_shadow = GeometryInstance3D.SHADOW_CASTING_SETTING_OFF
-	add_child(sight_node)
-
-	# Muzzle Flash Light
+func build_muzzle_fx() -> void:
 	muzzle_flash_light = OmniLight3D.new()
 	muzzle_flash_light.light_color = Color(1.0, 0.85, 0.4)
-	muzzle_flash_light.light_energy = 3.0
+	muzzle_flash_light.light_energy = 3.0 * flash_scale
 	muzzle_flash_light.omni_range = 3.0
 	muzzle_flash_light.visible = false
-	muzzle_flash_light.position = Vector3(0, 0.01, -0.2)
-	add_child(muzzle_flash_light)
+	muzzle_point.add_child(muzzle_flash_light)
 
-	# Muzzle Flash Quad Mesh
 	var flash_mat: StandardMaterial3D = StandardMaterial3D.new()
 	flash_mat.shading_mode = BaseMaterial3D.SHADING_MODE_UNSHADED
 	flash_mat.albedo_color = Color(1.0, 0.9, 0.5)
@@ -178,18 +362,71 @@ func build_procedural_gun() -> void:
 	flash_mat.emission_energy_multiplier = 4.0
 	flash_mat.cull_mode = BaseMaterial3D.CULL_DISABLED
 	flash_mat.billboard_mode = BaseMaterial3D.BILLBOARD_ENABLED
-
 	var flash_quad: QuadMesh = QuadMesh.new()
-	flash_quad.size = Vector2(0.08, 0.08)
+	flash_quad.size = Vector2(0.08, 0.08) * flash_scale
 	flash_quad.material = flash_mat
-
 	muzzle_flash_mesh = MeshInstance3D.new()
 	muzzle_flash_mesh.mesh = flash_quad
-	muzzle_flash_mesh.position = Vector3(0.0, 0.01, -0.2)
+	muzzle_flash_mesh.position = Vector3(0.0, 0.0, -0.02)
 	muzzle_flash_mesh.cast_shadow = GeometryInstance3D.SHADOW_CASTING_SETTING_OFF
 	muzzle_flash_mesh.visible = false
-	add_child(muzzle_flash_mesh)
+	muzzle_point.add_child(muzzle_flash_mesh)
 
+	# Overload indicator: a small orange glow at the muzzle while a shot is overcharged
+	var glow_mat: StandardMaterial3D = StandardMaterial3D.new()
+	glow_mat.shading_mode = BaseMaterial3D.SHADING_MODE_UNSHADED
+	glow_mat.albedo_color = Color(1.0, 0.45, 0.1)
+	glow_mat.emission_enabled = true
+	glow_mat.emission = Color(1.0, 0.45, 0.1)
+	glow_mat.emission_energy_multiplier = 6.0
+	var glow_mesh: SphereMesh = SphereMesh.new()
+	glow_mesh.radius = 0.012
+	glow_mesh.height = 0.024
+	glow_mesh.material = glow_mat
+	overload_glow = MeshInstance3D.new()
+	overload_glow.mesh = glow_mesh
+	overload_glow.position = Vector3(0.0, 0.025, 0.06)
+	overload_glow.cast_shadow = GeometryInstance3D.SHADOW_CASTING_SETTING_OFF
+	overload_glow.visible = false
+	muzzle_point.add_child(overload_glow)
+
+# ---------- inspect (CS2-style, T) ----------
+
+func is_inspecting() -> bool:
+	return inspect_tween != null and inspect_tween.is_valid() and inspect_tween.is_running()
+
+func start_inspect() -> void:
+	if is_reloading:
+		return
+	cancel_inspect(false)
+	var lift_pos: Vector3 = Vector3(-0.07, 0.045, -0.04)
+	var lift_rot: Vector3 = Vector3(12.0, 42.0, 38.0)       # pitch, yaw, roll (degrees)
+	var counter_rot: Vector3 = Vector3(12.0, 25.0, -28.0)
+	inspect_tween = create_tween()
+	# 1) lift & cant
+	inspect_tween.tween_property(inspect_pivot, "position", lift_pos, 0.45).set_trans(Tween.TRANS_CUBIC).set_ease(Tween.EASE_OUT)
+	inspect_tween.parallel().tween_property(inspect_pivot, "rotation_degrees", lift_rot, 0.45).set_trans(Tween.TRANS_CUBIC).set_ease(Tween.EASE_OUT)
+	# 2) slow counter-roll to show the off side
+	inspect_tween.tween_property(inspect_pivot, "rotation_degrees", counter_rot, 1.5).set_trans(Tween.TRANS_SINE).set_ease(Tween.EASE_IN_OUT)
+	inspect_tween.parallel().tween_property(inspect_pivot, "position", lift_pos + Vector3(0.015, -0.01, 0.0), 1.5).set_trans(Tween.TRANS_SINE).set_ease(Tween.EASE_IN_OUT)
+	# 3) settle back to ready
+	inspect_tween.tween_property(inspect_pivot, "position", Vector3.ZERO, 0.65).set_trans(Tween.TRANS_CUBIC).set_ease(Tween.EASE_IN_OUT)
+	inspect_tween.parallel().tween_property(inspect_pivot, "rotation_degrees", Vector3.ZERO, 0.65).set_trans(Tween.TRANS_CUBIC).set_ease(Tween.EASE_IN_OUT)
+
+# Firing, reloading, swapping or pressing T again all end the inspect at once (0.10 s snap).
+# It never blocks input: the shot/reload that cancels it starts in the same frame.
+func cancel_inspect(snap: bool) -> void:
+	if inspect_tween != null and inspect_tween.is_valid():
+		inspect_tween.kill()
+	if inspect_pivot == null:
+		return
+	if snap and (inspect_pivot.position.length() > 0.001 or inspect_pivot.rotation_degrees.length() > 0.1):
+		inspect_tween = create_tween()
+		inspect_tween.tween_property(inspect_pivot, "position", Vector3.ZERO, 0.10).set_trans(Tween.TRANS_QUAD).set_ease(Tween.EASE_OUT)
+		inspect_tween.parallel().tween_property(inspect_pivot, "rotation_degrees", Vector3.ZERO, 0.10).set_trans(Tween.TRANS_QUAD).set_ease(Tween.EASE_OUT)
+	else:
+		inspect_pivot.position = Vector3.ZERO
+		inspect_pivot.rotation = Vector3.ZERO
 func _unhandled_input(event: InputEvent) -> void:
 	if event is InputEventMouseMotion and Input.mouse_mode == Input.MOUSE_MODE_CAPTURED:
 		var motion: InputEventMouseMotion = event as InputEventMouseMotion
@@ -217,7 +454,14 @@ func _process(delta: float) -> void:
 	if Input.is_action_just_pressed("reload") and current_ammo < max_ammo and not is_reloading:
 		start_reload()
 
+	if Input.is_action_just_pressed("inspect_weapon") and Input.mouse_mode == Input.MOUSE_MODE_CAPTURED:
+		if is_inspecting():
+			cancel_inspect(true)
+		else:
+			start_inspect()
+
 	var lerp_weight: float = 1.0 - exp(-12.0 * delta)
+	update_wall_retract(delta)
 	sway_offset = sway_offset.lerp(Vector2.ZERO, lerp_weight)
 	kickback_offset = kickback_offset.lerp(Vector3.ZERO, lerp_weight)
 	kickback_rot = kickback_rot.lerp(Vector3.ZERO, lerp_weight)
@@ -234,9 +478,25 @@ func _process(delta: float) -> void:
 	else:
 		bob_offset = bob_offset.lerp(Vector3.ZERO, lerp_weight)
 
-	# reload_pos / reload_rot are driven by the reload tween and added on top
-	position = rest_position + Vector3(sway_offset.x, sway_offset.y, 0.0) + kickback_offset + bob_offset + reload_pos
-	rotation = rest_rotation + kickback_rot + Vector3(-sway_offset.y * 0.5, sway_offset.x * 0.5, 0.0) + reload_rot
+	# WeaponRoot carries the hip pose, sway, bob and wall retract; ActionPivot carries
+	# recoil and reload; InspectPivot is driven by its own tween.
+	weapon_root.position = hip_offset + Vector3(sway_offset.x, sway_offset.y, 0.0) + bob_offset \
+		+ Vector3(0.0, -0.05 * wall_retract, 0.16 * wall_retract)
+	weapon_root.rotation = Vector3(-sway_offset.y * 0.5 + 0.5 * wall_retract, sway_offset.x * 0.5, 0.0)
+	action_pivot.position = kickback_offset + reload_pos
+	action_pivot.rotation = kickback_rot + reload_rot
+
+# Pulls the weapon back toward the body when a wall is close, so the model doesn't poke through.
+func update_wall_retract(delta: float) -> void:
+	var target: float = 0.0
+	if camera_ref != null:
+		var from: Vector3 = camera_ref.global_position
+		var q: PhysicsRayQueryParameters3D = PhysicsRayQueryParameters3D.create(from, from - camera_ref.global_transform.basis.z * 0.75)
+		q.collision_mask = 1
+		var hit: Dictionary = camera_ref.get_world_3d().direct_space_state.intersect_ray(q)
+		if not hit.is_empty():
+			target = clampf(1.0 - from.distance_to(hit["position"] as Vector3) / 0.75, 0.0, 1.0)
+	wall_retract = lerpf(wall_retract, target, 1.0 - exp(-14.0 * delta))
 
 func update_spread(delta: float) -> void:
 	var target_spread: float = base_spread
@@ -265,6 +525,7 @@ func fire_shot() -> void:
 	current_ammo -= 1
 	ammo_changed.emit(current_ammo, max_ammo)
 	shot_fired.emit()
+	cancel_inspect(true)
 	var rate: float = 1.0
 	if player_ref != null and player_ref.stats != null:
 		rate = player_ref.stats.fire_rate_mult
@@ -274,11 +535,11 @@ func fire_shot() -> void:
 	if player_ref and player_ref.is_crouching:
 		cm = crouch_recoil_mult
 
-	kickback_offset = Vector3(0.01, 0.02, 0.06) * cm
-	kickback_rot = Vector3(deg_to_rad(8.0 * cm), deg_to_rad(randf_range(-2.0, 2.0) * cm), 0.0)
+	kickback_offset = Vector3(0.01, 0.02, 0.06) * cm * kick_mult
+	kickback_rot = Vector3(deg_to_rad(8.0 * cm * kick_mult), deg_to_rad(randf_range(-2.0, 2.0) * cm), 0.0)
 
 	if player_ref:
-		player_ref.apply_recoil(deg_to_rad(1.2) * cm, deg_to_rad(randf_range(-0.3, 0.3)) * cm)
+		player_ref.apply_recoil(deg_to_rad(recoil_pitch_deg) * cm, deg_to_rad(randf_range(-recoil_yaw_deg, recoil_yaw_deg)) * cm)
 
 	trigger_muzzle_flash()
 	# Ray first, bloom after: the first shot from a settled stance is dead-center.
@@ -297,6 +558,8 @@ func update_combo(crit: bool) -> void:
 		return
 	crit_combo += 1
 	combo_timer = combo_timeout
+	if player_ref != null and player_ref.stats != null:
+		player_ref.stats.register_crit(crit_combo)
 	var refund: int = refund_for_combo(crit_combo)
 	if refund > 0:
 		current_ammo = mini(max_ammo, current_ammo + refund)
@@ -339,6 +602,8 @@ func set_overcharged(armed: bool) -> void:
 		return
 	overcharged = armed
 	overload_changed.emit(armed)
+	if overload_glow != null:
+		overload_glow.visible = armed
 	if sight_mat != null:
 		var c: Color = Color(1.0, 0.45, 0.1) if armed else Color(0.0, 0.9, 1.0)
 		sight_mat.albedo_color = c
@@ -362,12 +627,12 @@ func perform_hitscan() -> bool:
 	var overload_rank: int = card_rank("overload")
 	var overloaded: bool = overcharged
 	var over_mult: float = 1.0
-	var pierce: int = 0
+	var pierce: int = pierce_extra
 	if overloaded:
 		set_overcharged(false)   # the overcharge is spent by this pull
 		over_mult = 2.5 + 0.5 * float(maxi(overload_rank, 1) - 1)
-		pierce = maxi(overload_rank, 1)
-	var tracers: bool = split_rank > 0 or bounces > 0 or overloaded
+		pierce += maxi(overload_rank, 1)
+	var tracers: bool = split_rank > 0 or bounces > 0 or overloaded or pierce_extra > 0
 
 	var base_exclude: Array[RID] = []
 	if player_ref:
@@ -396,8 +661,8 @@ func trace_ray(origin: Vector3, direction: Vector3, dmg_scale: float, bounces: i
 	var dir: Vector3 = direction
 	var pos0: Vector3 = origin
 	var vis_from: Vector3 = origin
-	if muzzle_flash_mesh != null:
-		vis_from = muzzle_flash_mesh.global_position
+	if muzzle_point != null:
+		vis_from = muzzle_point.global_position
 	for seg in MAX_SEGMENTS_PER_RAY:
 		if _casts_this_pull >= MAX_CASTS_PER_PULL:
 			break
@@ -445,6 +710,7 @@ func trace_ray(origin: Vector3, direction: Vector3, dmg_scale: float, bounces: i
 					explode(hit_pos, damage_amount, card_rank("explosive"), target)
 			if pierce > 0 and collider is CollisionObject3D:
 				pierce -= 1
+				dmg_scale *= pierce_falloff
 				exclude.append((collider as CollisionObject3D).get_rid())
 				pos0 = hit_pos + dir * 0.05
 				continue
@@ -582,20 +848,24 @@ func start_reload() -> void:
 	if is_reloading or current_ammo == max_ammo:
 		return
 
+	cancel_inspect(true)
 	is_reloading = true
 	reloading_changed.emit(true)
 
 	if reload_tween and reload_tween.is_valid():
 		reload_tween.kill()
 
+	var duration: float = reload_time
+	if player_ref != null and player_ref.stats != null:
+		duration = reload_time / maxf(0.1, player_ref.stats.reload_mult)
 	var down_pos: Vector3 = Vector3(0.0, -0.15, 0.1)
 	var down_rot: Vector3 = Vector3(deg_to_rad(-35.0), deg_to_rad(15.0), deg_to_rad(-20.0))
 
 	reload_tween = create_tween()
-	reload_tween.tween_property(self, "reload_pos", down_pos, reload_time * 0.4).set_trans(Tween.TRANS_QUAD).set_ease(Tween.EASE_OUT)
-	reload_tween.parallel().tween_property(self, "reload_rot", down_rot, reload_time * 0.4).set_trans(Tween.TRANS_QUAD).set_ease(Tween.EASE_OUT)
-	reload_tween.tween_property(self, "reload_pos", Vector3.ZERO, reload_time * 0.6).set_trans(Tween.TRANS_QUAD).set_ease(Tween.EASE_IN_OUT)
-	reload_tween.parallel().tween_property(self, "reload_rot", Vector3.ZERO, reload_time * 0.6).set_trans(Tween.TRANS_QUAD).set_ease(Tween.EASE_IN_OUT)
+	reload_tween.tween_property(self, "reload_pos", down_pos, duration * 0.4).set_trans(Tween.TRANS_QUAD).set_ease(Tween.EASE_OUT)
+	reload_tween.parallel().tween_property(self, "reload_rot", down_rot, duration * 0.4).set_trans(Tween.TRANS_QUAD).set_ease(Tween.EASE_OUT)
+	reload_tween.tween_property(self, "reload_pos", Vector3.ZERO, duration * 0.6).set_trans(Tween.TRANS_QUAD).set_ease(Tween.EASE_IN_OUT)
+	reload_tween.parallel().tween_property(self, "reload_rot", Vector3.ZERO, duration * 0.6).set_trans(Tween.TRANS_QUAD).set_ease(Tween.EASE_IN_OUT)
 	reload_tween.tween_callback(finish_reload)
 
 func finish_reload() -> void:

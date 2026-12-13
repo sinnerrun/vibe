@@ -9,6 +9,8 @@ var summary_label: Label
 var bank_label: Label
 var ability_rows: Dictionary = {}
 var upgrade_rows: Dictionary = {}
+var weapon_rows: Dictionary = {}
+var skin_rows: Dictionary = {}
 
 func _ready() -> void:
 	layer = 20
@@ -89,9 +91,24 @@ func build_ui() -> void:
 	bank_label.horizontal_alignment = HORIZONTAL_ALIGNMENT_CENTER
 	box.add_child(bank_label)
 
+	var tabs: TabContainer = TabContainer.new()
+	box.add_child(tabs)
+
 	var columns: HBoxContainer = HBoxContainer.new()
+	columns.name = "UPGRADES"
 	columns.add_theme_constant_override("separation", 30)
-	box.add_child(columns)
+	tabs.add_child(columns)
+
+	var armory: VBoxContainer = VBoxContainer.new()
+	armory.name = "ARMORY"
+	armory.add_theme_constant_override("separation", 6)
+	tabs.add_child(armory)
+	armory.add_child(make_label("WEAPONS", 20, Color(1.0, 0.85, 0.3)))
+	for id: String in Weapons.IDS:
+		weapon_rows[id] = make_row(armory, _on_weapon_pressed.bind(id))
+	armory.add_child(make_label("SKINS  (apply to every weapon)", 20, Color(0.6, 0.9, 1.0)))
+	for id: String in Weapons.SKIN_IDS:
+		skin_rows[id] = make_row(armory, _on_skin_pressed.bind(id))
 
 	var left: VBoxContainer = make_column(columns, "ABILITIES", Color(1.0, 0.85, 0.3))
 	for id: String in SaveManager.ABILITY_IDS:
@@ -115,6 +132,11 @@ func _on_died() -> void:
 	var total: int = int(stats.run_time)
 	summary_label.text = "Time Survived  %02d:%02d      Kills  %d      Level  %d      Essence Earned  +%d" % [
 		floori(total / 60.0), total % 60, stats.kills, stats.level, stats.essence_earned]
+	if not stats.new_skins.is_empty():
+		var names: Array[String] = []
+		for sid: String in stats.new_skins:
+			names.append(String((Weapons.SKINS[sid] as Dictionary)["name"]))
+		summary_label.text += "\nSKIN UNLOCKED: %s" % ", ".join(names)
 	root.visible = true
 	refresh_shop()
 
@@ -124,6 +146,10 @@ func refresh_shop() -> void:
 		refresh_ability_row(id)
 	for id: String in SaveManager.UPGRADE_IDS:
 		refresh_upgrade_row(id)
+	for id: String in Weapons.IDS:
+		refresh_weapon_row(id)
+	for id: String in Weapons.SKIN_IDS:
+		refresh_skin_row(id)
 
 func refresh_ability_row(id: String) -> void:
 	var row: Dictionary = ability_rows[id]
@@ -160,6 +186,45 @@ func refresh_upgrade_row(id: String) -> void:
 		var cost: int = SaveManager.cost_for(id)
 		button.text = "Buy (%d)" % cost
 		button.disabled = SaveManager.soul_essence < cost
+
+func refresh_weapon_row(id: String) -> void:
+	var row: Dictionary = weapon_rows[id]
+	var label: Label = row["label"] as Label
+	var button: Button = row["button"] as Button
+	label.text = "%s   |   %s" % [Weapons.weapon_name(id), Weapons.summary(id)]
+	if SaveManager.has_weapon(id):
+		var equipped: bool = SaveManager.equipped_weapon == id
+		button.text = "EQUIPPED" if equipped else "EQUIP"
+		button.disabled = equipped
+	else:
+		button.text = "Buy (%d)" % SaveManager.weapon_cost(id)
+		button.disabled = SaveManager.soul_essence < SaveManager.weapon_cost(id)
+
+func refresh_skin_row(id: String) -> void:
+	var row: Dictionary = skin_rows[id]
+	var label: Label = row["label"] as Label
+	var button: Button = row["button"] as Button
+	var skin: Dictionary = Weapons.SKINS[id]
+	if SaveManager.has_skin(id):
+		label.text = "%s  -  %s" % [String(skin["name"]), String(skin["req"])]
+		var equipped: bool = SaveManager.equipped_skin == id
+		button.text = "EQUIPPED" if equipped else "EQUIP"
+		button.disabled = equipped
+	else:
+		label.text = "%s  -  %s  (%s)" % [String(skin["name"]), String(skin["req"]), SaveManager.skin_progress(id)]
+		button.text = "LOCKED"
+		button.disabled = true
+
+func _on_weapon_pressed(id: String) -> void:
+	if not SaveManager.has_weapon(id):
+		SaveManager.buy_weapon(id)
+	if SaveManager.has_weapon(id):
+		SaveManager.equip_weapon(id)
+	refresh_shop()
+
+func _on_skin_pressed(id: String) -> void:
+	SaveManager.equip_skin(id)
+	refresh_shop()
 
 func _on_ability_pressed(id: String) -> void:
 	SaveManager.buy_ability(id)

@@ -88,12 +88,18 @@ func _ready() -> void:
 	ceiling_check.hit_from_inside = true
 
 func _unhandled_input(event: InputEvent) -> void:
-	# TEMP debug keys (debug builds only): K = take 20 dmg, L = +10 XP, G = +200 banked essence
+	# TEMP debug keys (debug builds only): K = take 20 dmg, L = +10 XP, G = +200 banked essence, 1/2/3 = swap weapon
 	if OS.is_debug_build() and event is InputEventKey:
 		var key: InputEventKey = event as InputEventKey
 		if key.pressed and not key.echo:
 			if key.keycode == KEY_K:
 				take_damage(20.0)
+			elif key.keycode == KEY_1:
+				get_tree().call_group("pistol", "equip_weapon", "street_compact")
+			elif key.keycode == KEY_2:
+				get_tree().call_group("pistol", "equip_weapon", "deagle50")
+			elif key.keycode == KEY_3:
+				get_tree().call_group("pistol", "equip_weapon", "tactical_suppressed")
 			elif key.keycode == KEY_G:
 				SaveManager.add_essence(200)
 			elif key.keycode == KEY_L:

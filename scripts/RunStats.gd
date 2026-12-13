@@ -31,6 +31,10 @@ var fire_rate_mult: float = 1.0
 var vampiric_heal: float = 0.0
 var airborne_crit_bonus: float = 0.0
 var dash_reload: bool = false
+var reload_mult: float = 1.0
+var headshots: int = 0          # crit pulls this run
+var best_combo: int = 0
+var new_skins: Array[String] = []
 
 var xp: float = 0.0
 var pending_levelups: int = 0
@@ -86,6 +90,11 @@ func add_essence(base_amount: float) -> void:
 	_essence_acc += base_amount * greed_mult
 	essence_earned = int(_essence_acc)
 	essence_changed.emit(essence_earned)
+
+# Called by the Pistol once per crit pull (tracks skin-unlock progress).
+func register_crit(combo: int) -> void:
+	headshots += 1
+	best_combo = maxi(best_combo, combo)
 
 func register_kill() -> void:
 	if is_dead:
@@ -147,4 +156,5 @@ func _die() -> void:
 	if SaveManager.is_first_run():
 		essence_earned = maxi(essence_earned, FIRST_RUN_ESSENCE_FLOOR)
 	SaveManager.finish_run(essence_earned)
+	new_skins = SaveManager.record_run(run_time, headshots, best_combo)
 	died.emit()
