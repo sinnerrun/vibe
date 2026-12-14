@@ -148,7 +148,7 @@ func build_hud_ui() -> void:
 	cleaver_label.offset_top = -75.0
 	cleaver_label.offset_right = 420.0
 	cleaver_label.offset_bottom = -50.0
-	cleaver_label.text = "[Q] CLEAVER: READY"
+	cleaver_label.text = "[Q] MELEE: READY"
 	cleaver_label.add_theme_font_size_override("font_size", 18)
 	cleaver_label.modulate = Color(0.3, 1.0, 0.4)
 	add_child(cleaver_label)
@@ -283,10 +283,10 @@ func _on_dash_cooldown_changed(ratio: float) -> void:
 func _on_cleaver_cooldown_changed(ratio: float) -> void:
 	cleaver_bar.value = ratio
 	if ratio >= 1.0:
-		cleaver_label.text = "[Q] CLEAVER: READY"
+		cleaver_label.text = "[Q] MELEE: READY"
 		cleaver_label.modulate = Color(0.3, 1.0, 0.4)
 	else:
-		cleaver_label.text = "[Q] CLEAVER: " + str(int(ratio * 100.0)) + "%"
+		cleaver_label.text = "[Q] MELEE: " + str(int(ratio * 100.0)) + "%"
 		cleaver_label.modulate = Color(1.0, 0.7, 0.2)
 
 func _on_crit_hit() -> void:

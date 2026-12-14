@@ -282,7 +282,7 @@ func fit_and_orient(model: Node3D, target_length: float, id: String) -> void:
 	if mp != null:
 		var mp_local: Vector3 = model_root.global_transform.affine_inverse() * mp.global_position
 		if mp_local.z > box.get_center().z + 0.001:
-			push_warning("%s: MuzzlePoint faces +Z - rotating the model 180 degrees" % id)
+			# Expected: the shipped .glb pistols all face +Z, so this rotation is normal (no warning).
 			model.rotate_y(PI)
 			box = model_aabb(model)
 	# Recentre so every weapon sits on hip_offset the same way, whatever its origin is.

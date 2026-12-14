@@ -100,6 +100,22 @@ func flat_distance(a: Vector3, b: Vector3) -> float:
 
 # First ring point far enough from the player; if none of 12 tries qualifies, use the farthest.
 func pick_spawn_point(player_pos: Vector3) -> Vector3:
+	var markers: Array[Node] = get_tree().get_nodes_in_group("spawn_point")
+	if not markers.is_empty():
+		var far: Array[Vector3] = []
+		var farthest: Vector3 = Vector3.ZERO
+		var farthest_d: float = -1.0
+		for m: Node in markers:
+			var p3: Vector3 = (m as Node3D).global_position
+			var d3: float = flat_distance(p3, player_pos)
+			if d3 >= min_spawn_distance:
+				far.append(p3)
+			elif d3 > farthest_d:
+				farthest = p3
+				farthest_d = d3
+		if not far.is_empty():
+			return far[randi() % far.size()]
+		return farthest
 	var best: Vector3 = random_ring_point()
 	var best_d: float = flat_distance(best, player_pos)
 	for i in 12:

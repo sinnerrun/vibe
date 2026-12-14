@@ -24,7 +24,7 @@ const ABILITIES: Dictionary = {
 	"dash": {"name": "Ground Dash", "cost": 35, "desc": "Shift to dash (on the ground)", "requires": ""},
 	"air_dash": {"name": "Air Dash", "cost": 75, "desc": "Dash in mid-air, once per jump", "requires": "dash"},
 	"double_jump": {"name": "Double Jump", "cost": 60, "desc": "One extra jump in mid-air", "requires": ""},
-	"cleaver": {"name": "Kinetic Cleaver", "cost": 35, "desc": "Utility [Q]: wide close-range slash", "requires": ""},
+	"cleaver": {"name": "Switchblade", "cost": 35, "desc": "Melee [Q]: wide close-range slash", "requires": ""},
 	"grapple": {"name": "Grapple Hook", "cost": 180, "desc": "Utility: swing toward walls and Brutes", "requires": "", "available": false},
 }
 

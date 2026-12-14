@@ -6,7 +6,7 @@ extends RefCounted
 
 const DATA: Dictionary = {
 	"cleaver": {
-		"name": "Kinetic Cleaver",
+		"name": "Switchblade",
 		"cooldown": 1.40,        # seconds, x RunStats.utility_cooldown_mult
 		"range": 3.8,            # metres, x RunStats.utility_range_mult
 		"arc_deg": 110.0,        # full horizontal cone (+-55 from camera forward)
