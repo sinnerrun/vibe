@@ -44,6 +44,9 @@ var _core_mat: StandardMaterial3D
 var _body_col: CollisionShape3D
 var _capsule: CapsuleShape3D
 var _flash_tween: Tween
+var _flash_mats: Array[StandardMaterial3D] = []   # extra materials that flash white on a hit
+var _limbs: Array = []                            # [pivot, base_rot_x, amp, sign] for the walk cycle
+var _gait: float = 0.0
 var _sep_vec: Vector3 = Vector3.ZERO
 var _stuck_check_timer: float = 0.5
 var _last_check_pos: Vector3 = Vector3.ZERO
@@ -101,37 +104,111 @@ func build_body() -> void:
 	_visual = Node3D.new()
 	add_child(_visual)
 
-	var torso_h: float = stand_height - 0.3
-	var torso_mesh: CapsuleMesh = CapsuleMesh.new()
-	torso_mesh.radius = body_radius
-	torso_mesh.height = torso_h
-	var torso: MeshInstance3D = MeshInstance3D.new()
-	torso.mesh = torso_mesh
-	torso.material_override = _body_mat
-	torso.position = Vector3(0.0, torso_h * 0.5, 0.0)
-	_visual.add_child(torso)
+	_flash_mats.append(_body_mat)
+	if not build_silhouette():
+		var torso_h: float = stand_height - 0.3
+		var torso_mesh: CapsuleMesh = CapsuleMesh.new()
+		torso_mesh.radius = body_radius
+		torso_mesh.height = torso_h
+		var torso: MeshInstance3D = MeshInstance3D.new()
+		torso.mesh = torso_mesh
+		torso.material_override = _body_mat
+		torso.position = Vector3(0.0, torso_h * 0.5, 0.0)
+		_visual.add_child(torso)
 
-	var head_r: float = head_radius
-	var head_y: float = stand_height - head_r - head_drop
-	var head_mesh: SphereMesh = SphereMesh.new()
-	head_mesh.radius = head_r
-	head_mesh.height = head_r * 2.0
-	var head: MeshInstance3D = MeshInstance3D.new()
-	head.mesh = head_mesh
-	head.material_override = _head_mat
-	head.position = Vector3(0.0, head_y, 0.0)
-	_visual.add_child(head)
+		var head_r: float = head_radius
+		var head_y: float = stand_height - head_r - head_drop
+		var head_mesh: SphereMesh = SphereMesh.new()
+		head_mesh.radius = head_r
+		head_mesh.height = head_r * 2.0
+		var head: MeshInstance3D = MeshInstance3D.new()
+		head.mesh = head_mesh
+		head.material_override = _head_mat
+		head.position = Vector3(0.0, head_y, 0.0)
+		_visual.add_child(head)
 
-	# Glowing crit core on the face (faces -Z, which is turned toward the player)
-	var core_mesh: SphereMesh = SphereMesh.new()
-	core_mesh.radius = 0.11
-	core_mesh.height = 0.22
-	var core: MeshInstance3D = MeshInstance3D.new()
-	core.mesh = core_mesh
-	core.material_override = _core_mat
-	core.position = Vector3(0.0, head_y + 0.02, -head_r * 0.85)
-	_visual.add_child(core)
+		# Glowing crit core on the face (faces -Z, which is turned toward the player)
+		var core_mesh: SphereMesh = SphereMesh.new()
+		core_mesh.radius = 0.11
+		core_mesh.height = 0.22
+		var core: MeshInstance3D = MeshInstance3D.new()
+		core.mesh = core_mesh
+		core.material_override = _core_mat
+		core.position = Vector3(0.0, head_y + 0.02, -head_r * 0.85)
+		_visual.add_child(core)
 	build_extra_visuals()
+
+# Override and return true to build the whole body yourself (torso, head, Crit-Core) from
+# multi-part low-poly pieces. Keep the head inside the top `head_zone` metres and the Crit-Core
+# on _core_mat (-Z faces the player). The collider and is_head_hit never change.
+func build_silhouette() -> bool:
+	return false
+
+# Register a material so it flashes white with the body on a hit.
+func track_flash(m: StandardMaterial3D) -> StandardMaterial3D:
+	_flash_mats.append(m)
+	return m
+
+func make_pivot(pos: Vector3, rot_deg: Vector3 = Vector3.ZERO, parent: Node3D = null) -> Node3D:
+	var n: Node3D = Node3D.new()
+	n.position = pos
+	n.rotation_degrees = rot_deg
+	(parent if parent != null else _visual).add_child(n)
+	return n
+
+func part_box(parent: Node3D, size: Vector3, pos: Vector3, mat: Material, rot_deg: Vector3 = Vector3.ZERO) -> MeshInstance3D:
+	var bm: BoxMesh = BoxMesh.new()
+	bm.size = size
+	var mi: MeshInstance3D = MeshInstance3D.new()
+	mi.mesh = bm
+	mi.material_override = mat
+	mi.position = pos
+	mi.rotation_degrees = rot_deg
+	parent.add_child(mi)
+	return mi
+
+func part_cyl(parent: Node3D, radius: float, height: float, pos: Vector3, mat: Material, rot_deg: Vector3 = Vector3.ZERO, sides: int = 8) -> MeshInstance3D:
+	var cm: CylinderMesh = CylinderMesh.new()
+	cm.top_radius = radius
+	cm.bottom_radius = radius
+	cm.height = height
+	cm.radial_segments = sides
+	cm.rings = 1
+	var mi: MeshInstance3D = MeshInstance3D.new()
+	mi.mesh = cm
+	mi.material_override = mat
+	mi.position = pos
+	mi.rotation_degrees = rot_deg
+	parent.add_child(mi)
+	return mi
+
+func part_sphere(parent: Node3D, radius: float, pos: Vector3, mat: Material, scl: Vector3 = Vector3.ONE) -> MeshInstance3D:
+	var sm: SphereMesh = SphereMesh.new()
+	sm.radius = radius
+	sm.height = radius * 2.0
+	sm.radial_segments = 10
+	sm.rings = 6
+	var mi: MeshInstance3D = MeshInstance3D.new()
+	mi.mesh = sm
+	mi.material_override = mat
+	mi.position = pos
+	mi.scale = scl
+	parent.add_child(mi)
+	return mi
+
+# Walk cycle: this pivot swings about X by `amp` radians, scaled by how fast the body moves.
+func add_limb(pivot: Node3D, amp: float, sgn: float) -> void:
+	_limbs.append([pivot, pivot.rotation.x, amp, sgn])
+
+func _process(delta: float) -> void:
+	if is_dead or _limbs.is_empty():
+		return
+	var speed: float = Vector2(velocity.x, velocity.z).length()
+	var k: float = clampf(speed / maxf(move_speed, 0.1), 0.0, 1.0)
+	_gait += speed * delta * 2.4
+	for l: Array in _limbs:
+		var pv: Node3D = l[0] as Node3D
+		pv.rotation.x = float(l[1]) + sin(_gait) * float(l[2]) * float(l[3]) * k
 
 # Override to add silhouette pieces (plates, coat...) under _visual.
 func build_extra_visuals() -> void:
@@ -316,6 +393,11 @@ func set_flash(v: float) -> void:
 	_body_mat.emission_enabled = v > 0.01
 	_body_mat.emission = Color.WHITE
 	_body_mat.emission_energy_multiplier = v * 2.5
+	for fm: StandardMaterial3D in _flash_mats:
+		if fm != _body_mat:
+			fm.emission_enabled = v > 0.01
+			fm.emission = Color.WHITE
+			fm.emission_energy_multiplier = v * 2.5
 	_core_mat.emission = core_color.lerp(Color.WHITE, v)
 	_core_mat.emission_energy_multiplier = 2.5 + v * 2.0
 

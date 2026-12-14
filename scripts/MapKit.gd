@@ -45,6 +45,8 @@ func pbr(pack: String, tile_m: float, rough_mul: float = 1.0, tint: Color = Colo
 	m.uv1_triplanar_sharpness = 4.0
 	m.uv1_scale = Vector3.ONE / tile_m
 	m.texture_filter = BaseMaterial3D.TEXTURE_FILTER_LINEAR_WITH_MIPMAPS_ANISOTROPIC
+	# Impact FX look this up: iron is "metal" (orange sparks), soil is "dirt", the rest "dust"
+	m.set_meta("surface", "metal" if pack == "rusty_corrugated_iron" else ("dirt" if pack == "forest_ground_06" else "dust"))
 	_mat_cache[key] = m
 	return m
 
@@ -61,6 +63,7 @@ func flat(color: Color, rough: float = 0.85, metal: float = 0.0, emit: Color = C
 		m.emission_enabled = true
 		m.emission = emit
 		m.emission_energy_multiplier = emit_energy
+	m.set_meta("surface", "metal" if metal >= 0.3 else "dust")
 	_mat_cache[key] = m
 	return m
 
@@ -92,6 +95,11 @@ func box_mesh(size: Vector3) -> BoxMesh:
 	_mesh_cache[key] = bm
 	return bm
 
+func surface_of(mat: Material) -> String:
+	if mat != null and mat.has_meta("surface"):
+		return String(mat.get_meta("surface"))
+	return "dust"
+
 func make_body() -> StaticBody3D:
 	var body: StaticBody3D = StaticBody3D.new()
 	body.collision_layer = 1   # layer 1: world
@@ -112,6 +120,7 @@ func add_box_xf(size: Vector3, xf: Transform3D, mat: Material, solid: bool = tru
 	var holder: Node3D = mi
 	if solid:
 		var body: StaticBody3D = make_body()
+		body.set_meta("surface", surface_of(mat))
 		body.transform = xf
 		var cs: CollisionShape3D = CollisionShape3D.new()
 		var shape: BoxShape3D = BoxShape3D.new()
@@ -135,6 +144,7 @@ func add_box(center: Vector3, size: Vector3, mat: Material, rot_deg: Vector3 = V
 func add_collider(center: Vector3, size: Vector3, rot_deg: Vector3 = Vector3.ZERO, nav: bool = true) -> void:
 	var xf: Transform3D = Transform3D(Basis.from_euler(rot_deg * (PI / 180.0)), center)
 	var body: StaticBody3D = make_body()
+	body.set_meta("surface", "metal")
 	body.transform = xf
 	var cs: CollisionShape3D = CollisionShape3D.new()
 	var shape: BoxShape3D = BoxShape3D.new()
@@ -184,6 +194,7 @@ func add_prism(tri: Array[Vector3], ext: Vector3, mat: Material, solid: bool = t
 	mi.material_override = mat
 	if solid:
 		var body: StaticBody3D = make_body()
+		body.set_meta("surface", surface_of(mat))
 		var cs: CollisionShape3D = CollisionShape3D.new()
 		var shape: ConvexPolygonShape3D = ConvexPolygonShape3D.new()
 		shape.points = PackedVector3Array([tri[0], tri[1], tri[2], tri[0] + ext, tri[1] + ext, tri[2] + ext])
@@ -201,6 +212,7 @@ func add_poly_slab(pts: PackedVector2Array, top_y: float, thick: float, mat: Mat
 	var idx: PackedInt32Array = Geometry2D.triangulate_polygon(pts)
 	var faces: PackedVector3Array = PackedVector3Array()
 	var body: StaticBody3D = make_body()
+	body.set_meta("surface", surface_of(mat))
 	for i in range(0, idx.size(), 3):
 		var a: Vector2 = pts[idx[i]]
 		var b: Vector2 = pts[idx[i + 1]]
@@ -255,6 +267,7 @@ func add_multibox(size: Vector3, xforms: Array[Transform3D], mat: Material, shad
 func add_bars(size: Vector3, xforms: Array[Transform3D], mat: Material) -> void:
 	add_multibox(size, xforms, mat, true)
 	var body: StaticBody3D = make_body()
+	body.set_meta("surface", "metal")
 	for xf: Transform3D in xforms:
 		var cs: CollisionShape3D = CollisionShape3D.new()
 		var shape: BoxShape3D = BoxShape3D.new()
@@ -291,6 +304,7 @@ func add_fence(p0: Vector3, p1: Vector3, height: float, gap: float, bar_mat: Mat
 		var ch: float = collider_h if collider_h > 0.0 else height
 		var cxf: Transform3D = Transform3D(bas, mid + Vector3(0.0, p0.y + ch * 0.5, 0.0))
 		var body: StaticBody3D = make_body()
+		body.set_meta("surface", surface_of(bar_mat))
 		body.transform = cxf
 		var cs: CollisionShape3D = CollisionShape3D.new()
 		var shape: BoxShape3D = BoxShape3D.new()
@@ -406,6 +420,7 @@ func add_car(pos: Vector3, yaw_deg: float, color: Color) -> void:
 			w.rotation_degrees.z = 90.0
 			root.add_child(w)
 	var body: StaticBody3D = make_body()
+	body.set_meta("surface", "metal")
 	body.position = Vector3(0.0, 0.7, 0.0)
 	var cs: CollisionShape3D = CollisionShape3D.new()
 	var shape: BoxShape3D = BoxShape3D.new()

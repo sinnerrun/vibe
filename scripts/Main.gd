@@ -6,13 +6,18 @@ var dummy_scene: PackedScene = preload("res://scenes/TargetDummy.tscn")
 
 var map: Map1
 
-# F11 toggles fullscreen (UI scales via canvas_items stretch, so any resolution works).
+# Ambient #121722 x 2.0 was the M9 look. #1B2232 is brighter per unit, so 1.7 gives the
+# "slight lift" the M10 spec asks for (the spec's literal 0.65 would have darkened the map).
+const AMBIENT_ENERGY: float = 1.7
+const MOON_ENERGY: float = 0.45
+
+# F11 toggles fullscreen (saved in the options; UI scales via canvas_items stretch).
 func _unhandled_input(event: InputEvent) -> void:
 	if event is InputEventKey:
 		var key: InputEventKey = event as InputEventKey
 		if key.pressed and not key.echo and key.keycode == KEY_F11:
-			var win: Window = get_window()
-			win.mode = Window.MODE_WINDOWED if win.mode == Window.MODE_FULLSCREEN else Window.MODE_FULLSCREEN
+			SaveManager.set_setting("fullscreen", not bool(SaveManager.get_setting("fullscreen")))
+			SaveManager.apply_window()
 
 func _ready() -> void:
 	setup_world_environment()
@@ -22,8 +27,9 @@ func _ready() -> void:
 	setup_spawn_and_entities()
 	setup_hud()
 
-# Evening / deep twilight: overcast slate-indigo sky, #121722 ambient and fog.
-func setup_world_environment() -> void:
+# Evening / deep twilight: overcast slate-indigo sky, #1B2232 ambient (lifted from #121722 in
+# M10 so sedans and the tree belt stay readable), #121722 fog, cold skylight.
+static func add_environment(parent: Node3D) -> void:
 	var world_env: WorldEnvironment = WorldEnvironment.new()
 	var env: Environment = Environment.new()
 
@@ -38,8 +44,8 @@ func setup_world_environment() -> void:
 	env.background_mode = Environment.BG_SKY
 
 	env.ambient_light_source = Environment.AMBIENT_SOURCE_COLOR
-	env.ambient_light_color = Color("121722")
-	env.ambient_light_energy = 2.0
+	env.ambient_light_color = Color("1B2232")
+	env.ambient_light_energy = AMBIENT_ENERGY
 
 	env.glow_enabled = true
 	env.glow_intensity = 0.8
@@ -52,16 +58,20 @@ func setup_world_environment() -> void:
 	env.tonemap_mode = Environment.TONE_MAPPER_FILMIC
 
 	world_env.environment = env
-	add_child(world_env)
+	parent.add_child(world_env)
 
-# The sodium streetlamps live in Map1 (they flicker); this is just the cold skylight.
-func setup_lighting() -> void:
 	var sky_light: DirectionalLight3D = DirectionalLight3D.new()
 	sky_light.light_color = Color(0.55, 0.65, 0.95)
-	sky_light.light_energy = 0.3
+	sky_light.light_energy = MOON_ENERGY
 	sky_light.shadow_enabled = true
 	sky_light.rotation_degrees = Vector3(-50, 140, 0)
-	add_child(sky_light)
+	parent.add_child(sky_light)
+
+func setup_world_environment() -> void:
+	add_environment(self)
+
+func setup_lighting() -> void:
+	pass   # moonlight lives in add_environment now
 
 func setup_level_geometry() -> void:
 	map = Map1.new()
@@ -118,3 +128,6 @@ func setup_hud() -> void:
 
 	var game_over: GameOverUI = GameOverUI.new()
 	add_child(game_over)
+
+	var pause: PauseUI = PauseUI.new()
+	add_child(pause)

@@ -13,12 +13,13 @@ const SWING_IN: float = 0.07
 const SWING_ACROSS: float = 0.13
 const SWING_OUT: float = 0.14
 const ARC_SEGMENTS: int = 20
+const FOLDED_DEG: float = 168.0     # blade folded back along the grip
 
 # Blade pose keyframes in camera space: position, then rotation in degrees (pitch, yaw, roll).
 const POSE_HIDDEN_POS: Vector3 = Vector3(0.42, -0.42, -0.20)
 const POSE_HIDDEN_ROT: Vector3 = Vector3(0.0, -60.0, -35.0)
-const POSE_START_POS: Vector3 = Vector3(0.28, -0.10, -0.30)
-const POSE_START_ROT: Vector3 = Vector3(-8.0, -55.0, -22.0)
+const POSE_START_POS: Vector3 = Vector3(0.24, -0.15, -0.30)
+const POSE_START_ROT: Vector3 = Vector3(-4.0, -20.0, -10.0)
 const POSE_END_POS: Vector3 = Vector3(-0.14, -0.16, -0.34)
 const POSE_END_ROT: Vector3 = Vector3(4.0, 58.0, 14.0)
 const POSE_AWAY_POS: Vector3 = Vector3(-0.30, -0.40, -0.22)
@@ -32,6 +33,7 @@ var cooldown_total: float = 1.0
 var _roll_sign: float = 1.0
 var _last_ratio: float = 1.0
 var _blade_root: Node3D
+var _blade_pivot: Node3D
 var _blade_tween: Tween
 var _gun_tween: Tween
 var _fx_tween: Tween
@@ -192,16 +194,19 @@ func play_swing(pistol: Pistol) -> void:
 	_blade_root.position = POSE_HIDDEN_POS
 	_blade_root.rotation_degrees = POSE_HIDDEN_ROT
 	_blade_root.visible = true
+	_blade_pivot.rotation_degrees.y = FOLDED_DEG
 
 	_blade_tween = create_tween()
 	_blade_tween.set_parallel(true)
 	_blade_tween.tween_property(_blade_root, "position", POSE_START_POS, SWING_IN).set_ease(Tween.EASE_OUT)
 	_blade_tween.tween_property(_blade_root, "rotation_degrees", POSE_START_ROT, SWING_IN).set_ease(Tween.EASE_OUT)
+	_blade_tween.parallel().tween_property(_blade_pivot, "rotation_degrees:y", 0.0, SWING_IN * 0.8).set_ease(Tween.EASE_OUT).set_trans(Tween.TRANS_BACK)
 	_blade_tween.chain().tween_callback(on_blade_crossing)
 	_blade_tween.chain().tween_property(_blade_root, "position", POSE_END_POS, SWING_ACROSS).set_trans(Tween.TRANS_QUAD).set_ease(Tween.EASE_OUT)
 	_blade_tween.parallel().tween_property(_blade_root, "rotation_degrees", POSE_END_ROT, SWING_ACROSS).set_trans(Tween.TRANS_QUAD).set_ease(Tween.EASE_OUT)
 	_blade_tween.chain().tween_property(_blade_root, "position", POSE_AWAY_POS, SWING_OUT).set_ease(Tween.EASE_IN)
 	_blade_tween.parallel().tween_property(_blade_root, "rotation_degrees", POSE_AWAY_ROT, SWING_OUT).set_ease(Tween.EASE_IN)
+	_blade_tween.parallel().tween_property(_blade_pivot, "rotation_degrees:y", FOLDED_DEG, SWING_OUT).set_ease(Tween.EASE_IN)
 	_blade_tween.chain().tween_callback(_blade_root.hide)
 
 	# The pistol dips out of the way and comes back
@@ -224,6 +229,10 @@ func on_blade_crossing() -> void:
 		return
 	var hits: int = perform_cleave()
 	spawn_arc()
+	if hits > 0:
+		var pst: Pistol = get_pistol()
+		if pst != null:
+			pst.hit_confirmed.emit(false)
 	if hits > 0:
 		hold(Melee.value(UTILITY_ID, "hit_stop"))
 
@@ -305,38 +314,10 @@ func build_arc_mesh(radius: float, arc_deg: float) -> ArrayMesh:
 	mesh.add_surface_from_arrays(Mesh.PRIMITIVE_TRIANGLES, arrays)
 	return mesh
 
-# Procedural cleaver viewmodel: handle at the origin, blade runs along -Z, edge on the -X side
-# (so a right-to-left sweep leads with the edge). Hidden except during a swing.
+# Viewmodel comes from Melee.build_viewmodel (switchblade: grip at the origin, blade along -Z).
+# Hidden except during a swing; the blade folds open on the way in and shuts on the way out.
 func build_blade() -> void:
-	_blade_root = Node3D.new()
-	_blade_root.name = "CleaverBlade"
+	_blade_root = Melee.build_viewmodel(UTILITY_ID)
 	_blade_root.visible = false
+	_blade_pivot = _blade_root.get_node("BladePivot") as Node3D
 	player.camera.add_child(_blade_root)
-
-	var steel: StandardMaterial3D = make_mat(Color(0.23, 0.24, 0.26), 0.85, 0.5)   # oil-stained steel
-	var dark: StandardMaterial3D = make_mat(Color(0.11, 0.118, 0.129), 0.7, 0.4)    # charcoal
-	var edge: StandardMaterial3D = make_mat(Color(0.72, 0.74, 0.76), 0.9, 0.25)     # worn bright edge
-	var rust: StandardMaterial3D = make_mat(Color(0.29, 0.18, 0.145), 0.2, 0.85)    # rusted iron
-	add_box(Vector3(0.03, 0.03, 0.15), Vector3(0.01, 0.0, 0.075), dark)             # handle
-	add_box(Vector3(0.04, 0.036, 0.02), Vector3(0.01, 0.0, -0.005), steel)          # bolster
-	add_box(Vector3(0.11, 0.008, 0.23), Vector3(-0.02, 0.0, -0.125), steel)         # blade slab
-	add_box(Vector3(0.012, 0.016, 0.23), Vector3(0.035, 0.0, -0.125), dark)         # spine
-	add_box(Vector3(0.008, 0.006, 0.23), Vector3(-0.075, 0.0, -0.125), edge)        # cutting edge
-	add_box(Vector3(0.05, 0.0095, 0.07), Vector3(0.0, 0.0, -0.07), rust)            # rust patch
-
-func make_mat(color: Color, metallic: float, rough: float) -> StandardMaterial3D:
-	var m: StandardMaterial3D = StandardMaterial3D.new()
-	m.albedo_color = color
-	m.metallic = metallic
-	m.roughness = rough
-	return m
-
-func add_box(size: Vector3, pos: Vector3, mat: StandardMaterial3D) -> void:
-	var bm: BoxMesh = BoxMesh.new()
-	bm.size = size
-	var mi: MeshInstance3D = MeshInstance3D.new()
-	mi.mesh = bm
-	mi.material_override = mat
-	mi.position = pos
-	mi.cast_shadow = GeometryInstance3D.SHADOW_CASTING_SETTING_OFF
-	_blade_root.add_child(mi)

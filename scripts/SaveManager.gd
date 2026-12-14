@@ -41,8 +41,24 @@ var equipped_utility: String = ""
 var runs_completed: int = 0
 var ranks: Dictionary = {}
 
+# ---- player settings (options menu), stored in the same save file under [settings] ----
+signal settings_changed
+const DEFAULT_SETTINGS: Dictionary = {
+	"mouse_sens": 1.0,          # multiplier on the base 0.002 rad/px (0.05 - 1.50)
+	"fov": 75.0,                # degrees (75 - 110)
+	"fullscreen": false,
+	"cross_mode": "adaptive",   # "adaptive" blooms with spread, "static" never moves
+	"cross_length": 10,         # px 4 - 24
+	"cross_thickness": 2,       # px 1 - 6
+	"cross_gap": 6,             # px 0 - 18
+	"cross_outline": true,
+	"cross_color": "38E8FF",    # html hex, no #
+}
+var settings: Dictionary = {}
+
 func _ready() -> void:
 	process_mode = Node.PROCESS_MODE_ALWAYS
+	settings = DEFAULT_SETTINGS.duplicate()
 	for id: String in UPGRADE_IDS:
 		ranks[id] = 0
 	for aid: String in ABILITY_IDS:
@@ -74,6 +90,53 @@ func load_data() -> void:
 		unlocked[aid] = bool(cfg.get_value("unlocks", aid, false))
 	for id: String in UPGRADE_IDS:
 		ranks[id] = clampi(int(cfg.get_value("upgrades", id, 0)), 0, int(MAX_RANKS[id]))
+	_load_settings(cfg)
+
+func _load_settings(cfg: ConfigFile) -> void:
+	for k: String in DEFAULT_SETTINGS.keys():
+		if cfg.has_section_key("settings", k):
+			settings[k] = _clean_setting(k, cfg.get_value("settings", k))
+
+# Clamp / validate one value so a hand-edited or old save can never break the UI.
+func _clean_setting(key: String, v: Variant) -> Variant:
+	match key:
+		"mouse_sens":
+			return clampf(float(v), 0.05, 1.5)
+		"fov":
+			return clampf(float(v), 75.0, 110.0)
+		"fullscreen", "cross_outline":
+			return bool(v)
+		"cross_mode":
+			return "static" if String(v) == "static" else "adaptive"
+		"cross_length":
+			return clampi(int(v), 4, 24)
+		"cross_thickness":
+			return clampi(int(v), 1, 6)
+		"cross_gap":
+			return clampi(int(v), 0, 18)
+		"cross_color":
+			var s: String = String(v).trim_prefix("#")
+			return s if Color.html_is_valid(s) else String(DEFAULT_SETTINGS["cross_color"])
+	return DEFAULT_SETTINGS[key]
+
+func set_setting(key: String, v: Variant, persist: bool = true) -> void:
+	if not DEFAULT_SETTINGS.has(key):
+		return
+	settings[key] = _clean_setting(key, v)
+	if persist:
+		save_data()
+	settings_changed.emit()
+
+func get_setting(key: String) -> Variant:
+	return settings[key]
+
+func crosshair_color() -> Color:
+	return Color.html(String(settings["cross_color"]))
+
+func apply_window() -> void:
+	var win: Window = get_window()
+	if win != null:
+		win.mode = Window.MODE_FULLSCREEN if bool(settings["fullscreen"]) else Window.MODE_WINDOWED
 
 func save_data() -> void:
 	var cfg: ConfigFile = ConfigFile.new()
@@ -93,6 +156,8 @@ func save_data() -> void:
 		cfg.set_value("unlocks", aid, bool(unlocked[aid]))
 	for id: String in UPGRADE_IDS:
 		cfg.set_value("upgrades", id, int(ranks[id]))
+	for k: String in DEFAULT_SETTINGS.keys():
+		cfg.set_value("settings", k, settings[k])
 	cfg.save(SAVE_PATH)
 
 func get_rank(id: String) -> int:

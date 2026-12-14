@@ -13,6 +13,7 @@ signal dash_started
 @export var ground_friction: float = 30.0
 @export var air_accel: float = 8.0
 @export var air_friction: float = 2.0
+const BASE_SENSITIVITY: float = 0.002   # x the Options slider
 @export var mouse_sensitivity: float = 0.002
 
 @export_group("Dash")
@@ -65,6 +66,8 @@ var spawn_position: Vector3 = Vector3.ZERO
 var capsule_shape: CapsuleShape3D
 
 func _ready() -> void:
+	apply_settings()
+	SaveManager.settings_changed.connect(apply_settings)
 	add_to_group("player")
 	# Camera is moved every rendered frame, so exclude it from physics interpolation
 	# (avoids the 'Interpolated Camera3D triggered from outside physics process' warning).
@@ -107,12 +110,6 @@ func _unhandled_input(event: InputEvent) -> void:
 				SaveManager.add_essence(200)
 			elif key.keycode == KEY_L:
 				stats.add_xp(10.0)
-
-	if event.is_action_pressed("toggle_mouse"):
-		if Input.mouse_mode == Input.MOUSE_MODE_CAPTURED:
-			Input.mouse_mode = Input.MOUSE_MODE_VISIBLE
-		else:
-			Input.mouse_mode = Input.MOUSE_MODE_CAPTURED
 
 	if event is InputEventMouseMotion and Input.mouse_mode == Input.MOUSE_MODE_CAPTURED:
 		var motion: InputEventMouseMotion = event as InputEventMouseMotion
@@ -273,6 +270,12 @@ func update_camera(delta: float, input_vec: Vector2) -> void:
 		camera.position.y = lerp(camera.position.y, 0.0, 1.0 - exp(-15.0 * delta))
 		camera.position.x = lerp(camera.position.x, 0.0, 1.0 - exp(-15.0 * delta))
 
+
+# Options -> gameplay: sensitivity multiplier and FOV (dash widens the FOV by 10 on top).
+func apply_settings() -> void:
+	mouse_sensitivity = BASE_SENSITIVITY * float(SaveManager.get_setting("mouse_sens"))
+	base_fov = float(SaveManager.get_setting("fov"))
+	dash_fov = base_fov + 10.0
 
 # Instant camera roll kick (degrees); update_camera eases it back out. Used by the cleaver swing.
 func punch_roll(deg: float) -> void:

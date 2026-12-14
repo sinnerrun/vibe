@@ -38,19 +38,60 @@ func configure() -> void:
 	attack_cooldown = 0.0
 	orb_min = 2
 	orb_max = 2
-	body_color = Color(0.29, 0.18, 0.145)          # rusted iron #4A2E25
-	head_color = Color(0.36, 0.25, 0.2)
-	core_color = AMBER
+	body_color = Color("252930")                   # charcoal trench coat
+	head_color = Color(0.2, 0.17, 0.15)
+	core_color = Color("E89B3C")                   # sodium-amber visor (telegraph beam stays #FF8C1A)
 	body_radius = 0.33
 	stand_height = 1.8
 	head_zone = 0.5
 	add_to_group("spitter")
 
-func build_extra_visuals() -> void:
-	# Long charcoal coat hanging off the shoulders + a raised collar
-	var coat: StandardMaterial3D = make_mat(Color(0.11, 0.118, 0.129), 0.8)
-	add_box(Vector3(0.8, 0.95, 0.6), Vector3(0.0, 0.62, 0.0), coat)
-	add_box(Vector3(0.62, 0.22, 0.5), Vector3(0.0, stand_height - 0.42, 0.0), coat)
+func build_silhouette() -> bool:
+	var coat: StandardMaterial3D = _body_mat
+	_body_mat.roughness = 0.9
+	var trousers: StandardMaterial3D = track_flash(make_mat(Color(0.07, 0.07, 0.08), 0.9))
+	var boot: StandardMaterial3D = track_flash(make_mat(Color(0.04, 0.04, 0.045), 0.7))
+	var glove: StandardMaterial3D = track_flash(make_mat(Color(0.06, 0.055, 0.05), 0.7))
+	var rust: StandardMaterial3D = track_flash(make_mat(Color(0.29, 0.18, 0.145), 0.85))     # rusted iron #4A2E25
+	var steel: StandardMaterial3D = track_flash(make_mat(Color(0.13, 0.14, 0.16), 0.5))
+	steel.metallic = 0.6
+
+	# Legs under the coat, boots
+	for sx: float in [-1.0, 1.0]:
+		var hip: Node3D = make_pivot(Vector3(0.11 * sx, 0.85, 0.0))
+		part_box(hip, Vector3(0.14, 0.85, 0.16), Vector3(0.0, -0.42, 0.0), trousers)
+		part_box(hip, Vector3(0.16, 0.14, 0.26), Vector3(0.0, -0.78, -0.04), boot)
+		add_limb(hip, 0.5, sx)
+
+	# Long trench coat: skirt to the knee + hunched upper body + raised collar
+	part_box(_visual, Vector3(0.6, 0.8, 0.4), Vector3(0.0, 0.52, 0.02), coat)
+	part_box(_visual, Vector3(0.62, 0.05, 0.42), Vector3(0.0, 0.14, 0.02), steel)            # hem
+	var upper: Node3D = make_pivot(Vector3(0.0, 0.9, 0.0), Vector3(-10.0, 0.0, 0.0))
+	part_box(upper, Vector3(0.52, 0.6, 0.33), Vector3(0.0, 0.32, 0.0), coat)
+	part_box(upper, Vector3(0.46, 0.2, 0.34), Vector3(0.0, 0.64, 0.02), coat)                # collar
+	part_box(upper, Vector3(0.04, 0.55, 0.02), Vector3(0.0, 0.3, -0.175), steel)              # button line
+
+	# Rusted shoulder-tank canister on the back, hose up to the collar
+	part_cyl(upper, 0.12, 0.55, Vector3(0.17, 0.36, 0.26), rust, Vector3(0.0, 0.0, 6.0))
+	part_cyl(upper, 0.125, 0.05, Vector3(0.17, 0.2, 0.26), steel, Vector3(0.0, 0.0, 6.0))
+	part_cyl(upper, 0.125, 0.05, Vector3(0.17, 0.5, 0.26), steel, Vector3(0.0, 0.0, 6.0))
+	part_sphere(upper, 0.07, Vector3(0.17, 0.68, 0.26), steel)
+	part_box(upper, Vector3(0.03, 0.2, 0.03), Vector3(0.1, 0.72, 0.18), steel, Vector3(0.0, 0.0, 30.0))
+
+	# Head: dark face under a flat cap, amber visor slit = the Crit-Core (flares on windup)
+	part_sphere(upper, 0.16, Vector3(0.0, 0.76, -0.05), _head_mat)
+	part_box(upper, Vector3(0.34, 0.06, 0.34), Vector3(0.0, 0.89, -0.05), coat)
+	part_box(upper, Vector3(0.3, 0.03, 0.12), Vector3(0.0, 0.87, -0.23), coat)
+	var visor: MeshInstance3D = part_box(upper, Vector3(0.24, 0.055, 0.04), Vector3(0.0, 0.78, -0.205), _core_mat)
+	visor.name = "CritCore"
+
+	# Arms in coat sleeves, gloved
+	for sx2: float in [-1.0, 1.0]:
+		var sh: Node3D = make_pivot(Vector3(0.31 * sx2, 0.58, 0.0), Vector3(-12.0, 0.0, 0.0), upper)
+		part_box(sh, Vector3(0.13, 0.62, 0.15), Vector3(0.0, -0.3, 0.0), coat)
+		part_box(sh, Vector3(0.11, 0.11, 0.12), Vector3(0.0, -0.66, 0.0), glove)
+		add_limb(sh, 0.4, -sx2)
+	return true
 
 func _ready() -> void:
 	super._ready()

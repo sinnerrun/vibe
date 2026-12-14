@@ -150,6 +150,14 @@ func set_max_hp(new_max: float) -> void:
 	current_hp = minf(current_hp, max_hp)
 	hp_changed.emit(current_hp, max_hp)
 
+# Leaving a run from the pause menu banks what was earned, like dying does (no death screen).
+func abandon() -> void:
+	if is_dead:
+		return
+	is_dead = true
+	SaveManager.finish_run(essence_earned)
+	new_skins = SaveManager.record_run(run_time, headshots, best_combo)
+
 func _die() -> void:
 	if is_dead:
 		return

@@ -5,6 +5,7 @@ signal ammo_changed(current: int, max: int)
 signal reloading_changed(is_reloading: bool)
 signal shot_fired()
 signal crit_hit()
+signal hit_confirmed(is_crit: bool)   # any damaging hit (body or crit): drives the red hit marker
 signal combo_changed(combo: int)
 signal overload_changed(armed: bool)
 signal weapon_changed(weapon_name: String)
@@ -68,6 +69,9 @@ var weapon_root: Node3D
 var inspect_pivot: Node3D
 var action_pivot: Node3D
 var model_root: Node3D
+var arms: PlayerArms
+var eject_point: Node3D
+var shell_pool: ShellPool
 var muzzle_point: Node3D
 var overload_glow: MeshInstance3D
 var inspect_tween: Tween
@@ -119,6 +123,12 @@ func bind_references() -> void:
 		player_ref = parent_node as Player
 	if player_ref != null:
 		player_ref.dash_started.connect(_on_dash_started)
+	var host: Node = get_tree().current_scene
+	if host == null:
+		host = get_tree().root
+	shell_pool = ShellPool.new()
+	shell_pool.name = "ShellPool"
+	host.add_child(shell_pool)
 	ammo_changed.emit(current_ammo, max_ammo)
 
 func build_pivots() -> void:
@@ -134,6 +144,9 @@ func build_pivots() -> void:
 	model_root = Node3D.new()
 	model_root.name = "ModelRoot"
 	action_pivot.add_child(model_root)
+	arms = PlayerArms.new()
+	arms.name = "PlayerArms"
+	action_pivot.add_child(arms)
 
 # Swaps the active weapon: stats, model, skin, muzzle FX. Full magazine on equip.
 func equip_weapon(id: String) -> void:
@@ -218,6 +231,13 @@ func build_model(id: String) -> void:
 	muzzle_point = find_muzzle(model)
 	if muzzle_point == null:
 		muzzle_point = make_front_muzzle(model)
+	var bb: AABB = model_aabb(model)
+	arms.fit(bb)
+	# Ejection port: right side of the slide, a bit behind the middle
+	eject_point = Node3D.new()
+	eject_point.name = "EjectPoint"
+	eject_point.position = Vector3(bb.position.x + bb.size.x * 0.5 + bb.size.x * 0.4, bb.position.y + bb.size.y * 0.88, bb.position.z + bb.size.z * 0.62)
+	model_root.add_child(eject_point)
 
 func model_aabb(model: Node3D) -> AABB:
 	var inv: Transform3D = model_root.global_transform.affine_inverse()
@@ -554,6 +574,7 @@ func fire_shot() -> void:
 		player_ref.apply_recoil(deg_to_rad(recoil_pitch_deg) * cm, deg_to_rad(randf_range(-recoil_yaw_deg, recoil_yaw_deg)) * cm)
 
 	trigger_muzzle_flash()
+	eject_shell()
 	# Ray first, bloom after: the first shot from a settled stance is dead-center.
 	var crit: bool = perform_hitscan()
 	# Overload: a crit from a shot fired at a FULL magazine overcharges the next shot.
@@ -561,6 +582,16 @@ func fire_shot() -> void:
 		set_overcharged(true)
 	current_spread = minf(max_spread, current_spread + fire_spread_add * cm)
 	update_combo(crit)
+
+# Brass casing out of the right side of the slide: right + up + a little back (camera space).
+func eject_shell() -> void:
+	if shell_pool == null or eject_point == null or camera_ref == null:
+		return
+	var cb: Basis = camera_ref.global_transform.basis
+	var v: Vector3 = cb.x * randf_range(1.8, 2.8) + Vector3.UP * randf_range(1.6, 2.4) + cb.z * randf_range(0.3, 0.9)
+	if player_ref != null:
+		v += player_ref.velocity * 0.6
+	shell_pool.eject(eject_point.global_position, v)
 
 func update_combo(crit: bool) -> void:
 	if not crit:
@@ -696,12 +727,16 @@ func trace_ray(origin: Vector3, direction: Vector3, dmg_scale: float, bounces: i
 		if tracers:
 			draw_tracer(vis_from, hit_pos, hot)
 		vis_from = hit_pos
-		if _casts_this_pull <= 12:
-			spawn_hit_spark(hit_pos, hit_norm)
-
 		var target: Node = collider as Node
 		if target != null and not target.has_method("take_damage") and target.get_parent() != null:
 			target = target.get_parent()
+		if _casts_this_pull <= 12:
+			var surface: String = "enemy"
+			if target == null or not target.has_method("take_damage"):
+				surface = "dust"
+				if collider is Node and (collider as Node).has_meta("surface"):
+					surface = String((collider as Node).get_meta("surface"))
+			spawn_hit_spark(hit_pos, hit_norm, surface)
 
 		if target != null and target.has_method("take_damage"):
 			# Crit = enemy_head layer (4) OR the enemy reports the point is in its head zone.
@@ -716,6 +751,7 @@ func trace_ray(origin: Vector3, direction: Vector3, dmg_scale: float, bounces: i
 				if is_headshot and not player_ref.is_on_floor():
 					damage_amount *= 1.0 + player_ref.stats.airborne_crit_bonus
 			var killed: bool = bool(target.call("take_damage", damage_amount, is_headshot))
+			hit_confirmed.emit(is_headshot)
 			if is_headshot:
 				crit = true
 				if killed and card_rank("explosive") > 0:
@@ -812,9 +848,14 @@ func draw_tracer(from: Vector3, to: Vector3, hot: bool) -> void:
 	tw.tween_interval(0.06)
 	tw.tween_callback(mi.queue_free)
 
-func spawn_hit_spark(hit_pos: Vector3, hit_norm: Vector3) -> void:
+# surface: "dust" (concrete / asphalt / plaster / brick), "dirt" (soil), "metal" (iron, cars,
+# steel: orange sparks) or "enemy" (the original gold sparks).
+func spawn_hit_spark(hit_pos: Vector3, hit_norm: Vector3, surface: String = "enemy") -> void:
 	var main_scene: Node = get_tree().current_scene
 	if not main_scene:
+		return
+	if surface == "dust" or surface == "dirt":
+		spawn_dust_puff(main_scene, hit_pos, hit_norm, surface == "dirt")
 		return
 
 	var spark_root: Node3D = Node3D.new()
@@ -834,9 +875,10 @@ func spawn_hit_spark(hit_pos: Vector3, hit_norm: Vector3) -> void:
 
 	var p_mat: StandardMaterial3D = StandardMaterial3D.new()
 	p_mat.shading_mode = BaseMaterial3D.SHADING_MODE_UNSHADED
-	p_mat.albedo_color = Color(1.0, 0.85, 0.3)
+	var spark_col: Color = Color(1.0, 0.5, 0.12) if surface == "metal" else Color(1.0, 0.85, 0.3)
+	p_mat.albedo_color = spark_col
 	p_mat.emission_enabled = true
-	p_mat.emission = Color(1.0, 0.85, 0.3)
+	p_mat.emission = spark_col
 	p_mat.emission_energy_multiplier = 4.0
 	p_mesh.material = p_mat
 
@@ -855,6 +897,53 @@ func spawn_hit_spark(hit_pos: Vector3, hit_norm: Vector3) -> void:
 
 	var timer: SceneTreeTimer = get_tree().create_timer(0.3)
 	timer.timeout.connect(spark_root.queue_free)
+
+# Grey concrete dust (brown for soil): a soft puff that drifts off the surface and fades.
+func spawn_dust_puff(host: Node, hit_pos: Vector3, hit_norm: Vector3, dirt: bool) -> void:
+	var root: Node3D = Node3D.new()
+	host.add_child(root)
+	root.global_position = hit_pos
+	var up_vec: Vector3 = Vector3.UP
+	if absf(hit_norm.dot(Vector3.UP)) > 0.99:
+		up_vec = Vector3.RIGHT
+	root.look_at(hit_pos + hit_norm, up_vec)
+	var puff: CPUParticles3D = CPUParticles3D.new()
+	var m: SphereMesh = SphereMesh.new()
+	m.radius = 0.06
+	m.height = 0.12
+	m.radial_segments = 6
+	m.rings = 3
+	var mat: StandardMaterial3D = StandardMaterial3D.new()
+	mat.shading_mode = BaseMaterial3D.SHADING_MODE_UNSHADED
+	mat.vertex_color_use_as_albedo = true
+	mat.transparency = BaseMaterial3D.TRANSPARENCY_ALPHA
+	m.material = mat
+	puff.mesh = m
+	puff.amount = 9
+	puff.lifetime = 0.55
+	puff.one_shot = true
+	puff.explosiveness = 0.9
+	puff.direction = Vector3(0, 0, -1)
+	puff.spread = 55.0
+	puff.initial_velocity_min = 0.6
+	puff.initial_velocity_max = 1.8
+	puff.gravity = Vector3(0.0, 0.5, 0.0)
+	puff.damping_min = 2.5
+	puff.damping_max = 3.5
+	puff.scale_amount_min = 0.7
+	puff.scale_amount_max = 1.5
+	var grow: Curve = Curve.new()
+	grow.add_point(Vector2(0.0, 0.5))
+	grow.add_point(Vector2(1.0, 1.7))
+	puff.scale_amount_curve = grow
+	puff.color = Color(0.36, 0.28, 0.2, 0.6) if dirt else Color(0.62, 0.62, 0.6, 0.55)
+	var fade: Gradient = Gradient.new()
+	fade.set_color(0, Color(1, 1, 1, 1))
+	fade.set_color(1, Color(1, 1, 1, 0))
+	puff.color_ramp = fade
+	root.add_child(puff)
+	puff.emitting = true
+	get_tree().create_timer(0.8).timeout.connect(root.queue_free)
 
 func start_reload() -> void:
 	if is_reloading or current_ammo == max_ammo:

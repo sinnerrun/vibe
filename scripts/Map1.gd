@@ -490,6 +490,7 @@ func add_van(pos: Vector3, yaw_deg: float) -> void:
 			w.rotation_degrees.z = 90.0
 			root.add_child(w)
 	var body: StaticBody3D = make_body()
+	body.set_meta("surface", "metal")
 	body.position = Vector3(0.0, 1.15, 0.0)
 	var cs: CollisionShape3D = CollisionShape3D.new()
 	var shape: BoxShape3D = BoxShape3D.new()
@@ -558,6 +559,7 @@ func place_car(pos: Vector3, yaw_deg: float, color: Color) -> void:
 					root.position = Vector3(0.0, -aabb.position.y * k, 0.0)
 					holder.add_child(root)
 					var body: StaticBody3D = make_body()
+					body.set_meta("surface", "metal")
 					body.position = Vector3(0.0, 0.7, 0.0)
 					var cs: CollisionShape3D = CollisionShape3D.new()
 					var shape: BoxShape3D = BoxShape3D.new()

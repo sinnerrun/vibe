@@ -2,10 +2,7 @@ class_name HUD
 extends CanvasLayer
 
 var crosshair_root: Control
-var crosshair_top: ColorRect
-var crosshair_bottom: ColorRect
-var crosshair_left: ColorRect
-var crosshair_right: ColorRect
+var cross_view: CrosshairView
 
 var ammo_label: Label
 var reload_label: Label
@@ -17,13 +14,9 @@ var dash_bar: ProgressBar
 var combo_label: Label
 var overload_label: Label
 var weapon_label: Label
-var cross_color: Color = Color(0.2, 1.0, 0.8, 0.9)
 var crit_tween: Tween
 
 var pistol_ref: Pistol
-var base_gap: float = 6.0
-var line_length: float = 10.0
-var line_thickness: float = 2.0
 
 func _ready() -> void:
 	build_hud_ui()
@@ -39,25 +32,8 @@ func build_hud_ui() -> void:
 	add_child(crosshair_root)
 
 
-	crosshair_top = ColorRect.new()
-	crosshair_top.color = cross_color
-	crosshair_top.size = Vector2(line_thickness, line_length)
-	crosshair_root.add_child(crosshair_top)
-
-	crosshair_bottom = ColorRect.new()
-	crosshair_bottom.color = cross_color
-	crosshair_bottom.size = Vector2(line_thickness, line_length)
-	crosshair_root.add_child(crosshair_bottom)
-
-	crosshair_left = ColorRect.new()
-	crosshair_left.color = cross_color
-	crosshair_left.size = Vector2(line_length, line_thickness)
-	crosshair_root.add_child(crosshair_left)
-
-	crosshair_right = ColorRect.new()
-	crosshair_right.color = cross_color
-	crosshair_right.size = Vector2(line_length, line_thickness)
-	crosshair_root.add_child(crosshair_right)
+	cross_view = CrosshairView.new()
+	crosshair_root.add_child(cross_view)
 
 	# Ammo Label (Bottom-Right)
 	ammo_label = Label.new()
@@ -242,6 +218,7 @@ func bind_signals() -> void:
 			pistol.ammo_changed.connect(_on_ammo_changed)
 			pistol.reloading_changed.connect(_on_reloading_changed)
 			pistol.crit_hit.connect(_on_crit_hit)
+			pistol.hit_confirmed.connect(_on_hit_confirmed)
 			pistol.combo_changed.connect(_on_combo_changed)
 			pistol.overload_changed.connect(_on_overload_changed)
 			pistol.weapon_changed.connect(_on_weapon_changed)
@@ -254,13 +231,8 @@ func _process(_delta: float) -> void:
 	if not pistol_ref:
 		return
 
-	var spread: float = pistol_ref.get_spread()
-	var gap: float = base_gap + spread * 350.0
-
-	crosshair_top.position = Vector2(-line_thickness * 0.5, -gap - line_length)
-	crosshair_bottom.position = Vector2(-line_thickness * 0.5, gap)
-	crosshair_left.position = Vector2(-gap - line_length, -line_thickness * 0.5)
-	crosshair_right.position = Vector2(gap, -line_thickness * 0.5)
+	# Adaptive crosshair: CrosshairView adds this to the saved gap (Static ignores it)
+	cross_view.spread_px = pistol_ref.get_spread() * 350.0
 
 func _on_ammo_changed(current: int, max_val: int) -> void:
 	ammo_label.text = str(current) + " / " + str(max_val)
@@ -293,13 +265,14 @@ func _on_crit_hit() -> void:
 	if crit_tween != null and crit_tween.is_valid():
 		crit_tween.kill()
 	crit_tween = create_tween()
-	crit_tween.tween_method(_set_cross_color, Color(1.0, 0.85, 0.2, 1.0), cross_color, 0.25)
+	crit_tween.tween_method(_set_cross_flash, 1.0, 0.0, 0.25)
 
-func _set_cross_color(c: Color) -> void:
-	crosshair_top.color = c
-	crosshair_bottom.color = c
-	crosshair_left.color = c
-	crosshair_right.color = c
+# Crit flash: the bars glow yellow, then fade back to the chosen colour.
+func _set_cross_flash(k: float) -> void:
+	cross_view.flash_color = Color(1.0, 0.85, 0.2, k) if k > 0.02 else Color(0.0, 0.0, 0.0, 0.0)
+
+func _on_hit_confirmed(is_crit: bool) -> void:
+	cross_view.show_hit(is_crit)
 
 func _on_combo_changed(combo: int) -> void:
 	if combo < 2 or pistol_ref == null:
