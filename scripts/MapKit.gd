@@ -9,8 +9,18 @@ extends Node3D
 const TEX_ROOT: String = "res://assets/textures/"
 
 var nav_faces: PackedVector3Array = PackedVector3Array()
-var _mat_cache: Dictionary = {}
-var _mesh_cache: Dictionary = {}
+# What every map exposes to Main: where the player starts and where horde enemies may spawn.
+var spawn_points: Array[Vector3] = []
+var player_spawn: Vector3 = Vector3(0.0, 0.1, 0.0)
+var player_yaw: float = 0.0
+# Materials and box meshes are shared by every kit (maps, level objects), so a level with
+# hundreds of objects still holds one StandardMaterial3D per look.
+static var _mat_cache: Dictionary = {}
+static var _mesh_cache: Dictionary = {}
+
+# Maps override this to create their geometry (Main calls it right after add_child).
+func build() -> void:
+	pass
 
 # ---------- materials ----------
 
@@ -429,3 +439,52 @@ func add_car(pos: Vector3, yaw_deg: float, color: Color) -> void:
 	body.add_child(cs)
 	root.add_child(body)
 	nav_add_box(Vector3(1.8, 1.4, 4.3), Transform3D(Basis.from_euler(Vector3(0.0, deg_to_rad(yaw_deg), 0.0)), pos + Vector3(0.0, 0.7, 0.0)))
+
+# Boxy white cargo van (~5.2 m), one 2.3 m collider. Local -Z is the cab.
+func add_van(pos: Vector3, yaw_deg: float) -> void:
+	var root: Node3D = Node3D.new()
+	root.position = pos
+	root.rotation_degrees.y = yaw_deg
+	add_child(root)
+	var paint: StandardMaterial3D = flat(Color(0.6, 0.61, 0.6), 0.5, 0.2)
+	var rusty: StandardMaterial3D = flat(Color(0.34, 0.22, 0.16), 0.8, 0.3)
+	var dark: StandardMaterial3D = flat(Color(0.05, 0.05, 0.055), 0.8)
+	var glass: StandardMaterial3D = flat(Color(0.035, 0.045, 0.065), 0.15, 0.3)
+	var parts: Array = [
+		[Vector3(2.1, 1.75, 3.7), Vector3(0.0, 1.25, 0.65), paint],
+		[Vector3(2.1, 1.05, 1.5), Vector3(0.0, 0.9, -1.9), paint],
+		[Vector3(1.9, 0.5, 0.06), Vector3(0.0, 1.55, -2.62), glass],
+		[Vector3(0.06, 0.45, 1.1), Vector3(1.05, 1.5, -1.9), glass],
+		[Vector3(0.06, 0.45, 1.1), Vector3(-1.05, 1.5, -1.9), glass],
+		[Vector3(2.12, 0.5, 1.2), Vector3(0.0, 0.62, 1.4), rusty],
+		[Vector3(2.2, 0.22, 0.14), Vector3(0.0, 0.35, -2.7), dark],
+		[Vector3(2.2, 0.22, 0.14), Vector3(0.0, 0.35, 2.55), dark]]
+	for p: Array in parts:
+		var mi: MeshInstance3D = MeshInstance3D.new()
+		mi.mesh = box_mesh(p[0] as Vector3)
+		mi.material_override = p[2] as Material
+		mi.position = p[1] as Vector3
+		root.add_child(mi)
+	var wheel: CylinderMesh = CylinderMesh.new()
+	wheel.top_radius = 0.36
+	wheel.bottom_radius = 0.36
+	wheel.height = 0.26
+	wheel.radial_segments = 10
+	for sx: float in [-1.0, 1.0]:
+		for sz: float in [-1.7, 1.5]:
+			var w: MeshInstance3D = MeshInstance3D.new()
+			w.mesh = wheel
+			w.material_override = dark
+			w.position = Vector3(sx, 0.36, sz)
+			w.rotation_degrees.z = 90.0
+			root.add_child(w)
+	var body: StaticBody3D = make_body()
+	body.set_meta("surface", "metal")
+	body.position = Vector3(0.0, 1.15, 0.0)
+	var cs: CollisionShape3D = CollisionShape3D.new()
+	var shape: BoxShape3D = BoxShape3D.new()
+	shape.size = Vector3(2.1, 2.3, 5.3)
+	cs.shape = shape
+	body.add_child(cs)
+	root.add_child(body)
+	nav_add_box(Vector3(2.1, 2.3, 5.3), Transform3D(Basis.from_euler(Vector3(0.0, deg_to_rad(yaw_deg), 0.0)), pos + Vector3(0.0, 1.15, 0.0)))

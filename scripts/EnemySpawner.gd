@@ -69,6 +69,10 @@ func pick_enemy_kind(tier: int) -> String:
 	return kind
 
 func make_enemy(kind: String) -> EnemyBase:
+	return EnemySpawner.create_enemy(kind)
+
+# Shared by the horde director and the level editor's encounter spawners / placed enemies.
+static func create_enemy(kind: String) -> EnemyBase:
 	match kind:
 		"brute":
 			return Brute.new()

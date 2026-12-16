@@ -53,7 +53,7 @@ func build_ui() -> void:
 	box.add_theme_constant_override("separation", 8)
 	margin.add_child(box)
 
-	var title: Label = make_label("YOU DIED", 40, Color(0.95, 0.2, 0.25))
+	var title: Label = make_label("YOU DIED" + ("   (playtest: nothing saved)" if LevelSession.playtest else ""), 40, Color(0.95, 0.2, 0.25))
 	title.horizontal_alignment = HORIZONTAL_ALIGNMENT_CENTER
 	box.add_child(title)
 
@@ -77,7 +77,7 @@ func build_ui() -> void:
 	restart.pressed.connect(_on_restart_pressed)
 	buttons.add_child(restart)
 	var menu: Button = Button.new()
-	menu.text = "MAIN MENU"
+	menu.text = "BACK TO EDITOR" if LevelSession.playtest else "MAIN MENU"
 	menu.custom_minimum_size = Vector2(200.0, 46.0)
 	menu.add_theme_font_size_override("font_size", 22)
 	menu.pressed.connect(_on_menu_pressed)
@@ -103,4 +103,7 @@ func _on_restart_pressed() -> void:
 
 func _on_menu_pressed() -> void:
 	get_tree().paused = false
-	get_tree().change_scene_to_file("res://scenes/StartScreen.tscn")
+	if LevelSession.playtest:
+		get_tree().change_scene_to_file("res://scenes/LevelEditor.tscn")
+	else:
+		get_tree().change_scene_to_file("res://scenes/StartScreen.tscn")

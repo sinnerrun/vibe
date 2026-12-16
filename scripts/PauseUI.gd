@@ -64,7 +64,7 @@ func build_ui() -> void:
 	c.add_child(col)
 	menu = col
 	col.add_child(MenuTheme.make_label("PAUSED", 56, MenuTheme.BONE))
-	for entry: Array in [["RESUME", close], ["ARMORY / UPGRADES", show_shop], ["OPTIONS", show_options], ["ABANDON RUN  (bank essence)", _on_abandon]]:
+	for entry: Array in [["RESUME", close], ["ARMORY / UPGRADES", show_shop], ["OPTIONS", show_options], ["RETURN TO EDITOR" if LevelSession.playtest else "ABANDON RUN  (bank essence)", _on_abandon]]:
 		var b: Button = MenuTheme.menu_button(String(entry[0]))
 		b.pressed.connect(entry[1] as Callable)
 		col.add_child(b)
@@ -105,4 +105,7 @@ func _on_abandon() -> void:
 		stats.abandon()
 	is_open = false
 	get_tree().paused = false
-	get_tree().change_scene_to_file("res://scenes/StartScreen.tscn")
+	if LevelSession.playtest:
+		get_tree().change_scene_to_file("res://scenes/LevelEditor.tscn")
+	else:
+		get_tree().change_scene_to_file("res://scenes/StartScreen.tscn")

@@ -155,6 +155,8 @@ func abandon() -> void:
 	if is_dead:
 		return
 	is_dead = true
+	if LevelSession.playtest:
+		return
 	SaveManager.finish_run(essence_earned)
 	new_skins = SaveManager.record_run(run_time, headshots, best_combo)
 
@@ -165,6 +167,7 @@ func _die() -> void:
 	# First-ever run guarantees enough essence for an immediate unlock.
 	if SaveManager.is_first_run():
 		essence_earned = maxi(essence_earned, FIRST_RUN_ESSENCE_FLOOR)
-	SaveManager.finish_run(essence_earned)
-	new_skins = SaveManager.record_run(run_time, headshots, best_combo)
+	if not LevelSession.playtest:       # editor playtests never bank essence or unlock skins
+		SaveManager.finish_run(essence_earned)
+		new_skins = SaveManager.record_run(run_time, headshots, best_combo)
 	died.emit()

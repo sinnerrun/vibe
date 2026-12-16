@@ -44,6 +44,11 @@ var _core_mat: StandardMaterial3D
 var _body_col: CollisionShape3D
 var _capsule: CapsuleShape3D
 var _flash_tween: Tween
+# Level editor knobs (all neutral by default, so horde enemies behave exactly as before)
+var speed_mult: float = 1.0
+var damage_mult: float = 1.0
+var wake_radius: float = 0.0      # > 0: stands still until the player comes this close
+var _awake: bool = false
 var _flash_mats: Array[StandardMaterial3D] = []   # extra materials that flash white on a hit
 var _limbs: Array = []                            # [pivot, base_rot_x, amp, sign] for the walk cycle
 var _gait: float = 0.0
@@ -69,6 +74,8 @@ func think(_delta: float) -> Vector3:
 func _ready() -> void:
 	configure()
 	max_hp *= hp_mult
+	move_speed *= speed_mult
+	contact_damage *= damage_mult
 	current_hp = max_hp
 	cur_height = stand_height
 	collision_layer = 1 << 2   # layer 3: enemy
@@ -236,8 +243,17 @@ func is_head_hit(world_pos: Vector3) -> bool:
 	return (world_pos.y - global_position.y) >= cur_height - head_zone * scale_y
 
 func _physics_process(delta: float) -> void:
+	if player == null and not is_dead:
+		# Enemies placed by a level are built before the player exists: find it lazily
+		player = get_tree().get_first_node_in_group("player") as Player
 	if is_dead or player == null:
 		return
+	if wake_radius > 0.0 and not _awake:
+		var dx: float = player.global_position.x - global_position.x
+		var dz: float = player.global_position.z - global_position.z
+		if dx * dx + dz * dz > wake_radius * wake_radius:
+			return
+		_awake = true
 	_attack_timer = maxf(0.0, _attack_timer - delta)
 
 	update_crouch(delta)

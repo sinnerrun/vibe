@@ -20,7 +20,6 @@ const BLOCK_H: float = 14.0
 const AMBER: Color = Color("E89B3C")
 const PLAYER_SPAWN: Vector3 = Vector3(0.0, 0.1, 17.0)
 
-var spawn_points: Array[Vector3] = []
 var lamp_lights: Array[OmniLight3D] = []
 var lamp_base: Array[float] = []
 var lamp_seed: Array[float] = []
@@ -54,6 +53,7 @@ func build() -> void:
 	m_bark = flat(Color(0.16, 0.12, 0.09), 0.95)
 	m_cable = flat(Color(0.03, 0.03, 0.035), 0.6)
 	m_yellow = flat(Color("D9A420"), 0.5, 0.2)
+	player_spawn = PLAYER_SPAWN
 	build_spawns()
 	build_ground()
 	build_shed()
@@ -452,53 +452,6 @@ func build_north() -> void:
 	add_box(Vector3(16.6, 1.65, -27.6), Vector3(3.6, 0.12, 0.12), arm_mat, Vector3(0.0, 0.0, -28.0), false, false)
 	for bx2: float in [14.6, 15.4, 16.2, 17.0]:
 		add_box(Vector3(bx2, 0.4, -28.4), Vector3(0.22, 0.8, 0.22), m_steel, Vector3.ZERO, true, true)
-
-func add_van(pos: Vector3, yaw_deg: float) -> void:
-	var root: Node3D = Node3D.new()
-	root.position = pos
-	root.rotation_degrees.y = yaw_deg
-	add_child(root)
-	var paint: StandardMaterial3D = flat(Color(0.6, 0.61, 0.6), 0.5, 0.2)
-	var rusty: StandardMaterial3D = flat(Color(0.34, 0.22, 0.16), 0.8, 0.3)
-	var dark: StandardMaterial3D = flat(Color(0.05, 0.05, 0.055), 0.8)
-	var parts: Array = [
-		[Vector3(2.1, 1.75, 3.7), Vector3(0.0, 1.25, 0.65), paint],
-		[Vector3(2.1, 1.05, 1.5), Vector3(0.0, 0.9, -1.9), paint],
-		[Vector3(1.9, 0.5, 0.06), Vector3(0.0, 1.55, -2.62), m_glass],
-		[Vector3(0.06, 0.45, 1.1), Vector3(1.05, 1.5, -1.9), m_glass],
-		[Vector3(0.06, 0.45, 1.1), Vector3(-1.05, 1.5, -1.9), m_glass],
-		[Vector3(2.12, 0.5, 1.2), Vector3(0.0, 0.62, 1.4), rusty],
-		[Vector3(2.2, 0.22, 0.14), Vector3(0.0, 0.35, -2.7), dark],
-		[Vector3(2.2, 0.22, 0.14), Vector3(0.0, 0.35, 2.55), dark]]
-	for p: Array in parts:
-		var mi: MeshInstance3D = MeshInstance3D.new()
-		mi.mesh = box_mesh(p[0] as Vector3)
-		mi.material_override = p[2] as Material
-		mi.position = p[1] as Vector3
-		root.add_child(mi)
-	var wheel: CylinderMesh = CylinderMesh.new()
-	wheel.top_radius = 0.36
-	wheel.bottom_radius = 0.36
-	wheel.height = 0.26
-	wheel.radial_segments = 10
-	for sx: float in [-1.0, 1.0]:
-		for sz: float in [-1.7, 1.5]:
-			var w: MeshInstance3D = MeshInstance3D.new()
-			w.mesh = wheel
-			w.material_override = dark
-			w.position = Vector3(sx, 0.36, sz)
-			w.rotation_degrees.z = 90.0
-			root.add_child(w)
-	var body: StaticBody3D = make_body()
-	body.set_meta("surface", "metal")
-	body.position = Vector3(0.0, 1.15, 0.0)
-	var cs: CollisionShape3D = CollisionShape3D.new()
-	var shape: BoxShape3D = BoxShape3D.new()
-	shape.size = Vector3(2.1, 2.3, 5.3)
-	cs.shape = shape
-	body.add_child(cs)
-	root.add_child(body)
-	nav_add_box(Vector3(2.1, 2.3, 5.3), Transform3D(Basis.from_euler(Vector3(0.0, deg_to_rad(yaw_deg), 0.0)), pos + Vector3(0.0, 1.15, 0.0)))
 
 # ---------- props: sedans, lamps, benches, bins, poles ----------
 

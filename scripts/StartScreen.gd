@@ -8,6 +8,8 @@ var cam: Camera3D
 var ui: CanvasLayer
 var main_column: Control
 var shop_screen: Control
+var levels_screen: Control
+var levels_list: ItemList
 var options_screen: Control
 var shop: ShopPanel
 var options: OptionsPanel
@@ -90,12 +92,18 @@ func build_ui() -> void:
 	var play: Button = MenuTheme.menu_button("PLAY")
 	play.pressed.connect(_on_play)
 	main_column.add_child(play)
+	var custom: Button = MenuTheme.menu_button("CUSTOM LEVELS")
+	custom.pressed.connect(show_levels)
+	main_column.add_child(custom)
 	var armory: Button = MenuTheme.menu_button("ARMORY / UPGRADES")
 	armory.pressed.connect(show_shop)
 	main_column.add_child(armory)
 	var opts: Button = MenuTheme.menu_button("OPTIONS")
 	opts.pressed.connect(show_options)
 	main_column.add_child(opts)
+	var editor_btn: Button = MenuTheme.menu_button("LEVEL EDITOR")
+	editor_btn.pressed.connect(_on_editor)
+	main_column.add_child(editor_btn)
 	var quit: Button = MenuTheme.menu_button("QUIT")
 	quit.pressed.connect(_on_quit)
 	main_column.add_child(quit)
@@ -113,8 +121,21 @@ func build_ui() -> void:
 	options = OptionsPanel.new()
 	options_screen = centered(MenuTheme.framed("OPTIONS", options, show_main))
 	root.add_child(options_screen)
+	levels_list = ItemList.new()
+	levels_list.custom_minimum_size = Vector2(460.0, 260.0)
+	levels_list.item_activated.connect(func(_i: int) -> void: _on_play_level())
+	var levels_box: VBoxContainer = VBoxContainer.new()
+	levels_box.add_theme_constant_override("separation", 8)
+	levels_box.add_child(MenuTheme.make_label("Levels made in the Level Editor (saved in your user folder).", 14, Color(0.7, 0.7, 0.75)))
+	levels_box.add_child(levels_list)
+	var play_level: Button = MenuTheme.menu_button("PLAY SELECTED LEVEL")
+	play_level.pressed.connect(_on_play_level)
+	levels_box.add_child(play_level)
+	levels_screen = centered(MenuTheme.framed("CUSTOM LEVELS", levels_box, show_main))
+	root.add_child(levels_screen)
 	shop_screen.visible = false
 	options_screen.visible = false
+	levels_screen.visible = false
 
 func centered(panel: Control) -> Control:
 	var c: CenterContainer = CenterContainer.new()
@@ -130,7 +151,38 @@ func show_main() -> void:
 	main_column.visible = true
 	shop_screen.visible = false
 	options_screen.visible = false
+	levels_screen.visible = false
 	refresh_bank()
+
+func show_levels() -> void:
+	main_column.visible = false
+	shop_screen.visible = false
+	options_screen.visible = false
+	levels_screen.visible = true
+	levels_list.clear()
+	for e: Dictionary in LevelSession.list_levels():
+		var idx: int = levels_list.add_item(("[built-in] " if bool(e["builtin"]) else "") + String(e["name"]))
+		levels_list.set_item_metadata(idx, String(e["path"]))
+	if levels_list.item_count == 0:
+		levels_list.add_item("(no levels yet: make one in the Level Editor)")
+		levels_list.set_item_disabled(0, true)
+
+func _on_play_level() -> void:
+	var sel: PackedInt32Array = levels_list.get_selected_items()
+	if sel.is_empty() or levels_list.get_item_metadata(sel[0]) == null:
+		return
+	var d: LevelData = LevelSession.load_level(String(levels_list.get_item_metadata(sel[0])))
+	if d == null:
+		return
+	LevelSession.clear_play()
+	LevelSession.level = d
+	LevelSession.level_path = String(levels_list.get_item_metadata(sel[0]))
+	get_tree().change_scene_to_file("res://scenes/Main.tscn")
+
+func _on_editor() -> void:
+	LevelSession.reset_editor()
+	LevelSession.clear_play()
+	get_tree().change_scene_to_file("res://scenes/LevelEditor.tscn")
 
 func show_shop() -> void:
 	main_column.visible = false
@@ -145,6 +197,7 @@ func show_options() -> void:
 	options.sync_from_settings()
 
 func _on_play() -> void:
+	LevelSession.clear_play()       # the main game: Saburtalo Dvor
 	get_tree().change_scene_to_file("res://scenes/Main.tscn")
 
 func _on_quit() -> void:
